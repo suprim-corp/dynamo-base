@@ -35,6 +35,14 @@ func applyAuthDefaults(col map[string]any) {
 	col["passwordAuth"] = pa
 }
 
+func indexableFieldType(ftype string) bool {
+	switch ftype {
+	case "text", "email", "url", "editor", "number", "bool", "date", "select":
+		return true
+	}
+	return false
+}
+
 func validateCollection(col map[string]any) error {
 	verr := newValidationError()
 
@@ -62,6 +70,7 @@ func validateCollection(col map[string]any) error {
 		}
 	}
 
+	indexedCount := 0
 	fields, ok := col["fields"].([]any)
 	if !ok {
 		verr.add("fields", "Must be an array.")
@@ -92,7 +101,40 @@ func validateCollection(col map[string]any) error {
 				continue
 			}
 			seen[fname] = true
+
+			if rawIndexed, exists := fm["indexed"]; exists {
+				indexed, isBool := rawIndexed.(bool)
+				if !isBool {
+					verr.add("fields", fmt.Sprintf("Field %q: indexed must be a boolean.", fname))
+					continue
+				}
+				if !indexed {
+					continue
+				}
+				if !indexableFieldType(ftype) {
+					verr.add("fields", fmt.Sprintf("Field %q cannot be indexed (type %q).", fname, ftype))
+					continue
+				}
+				if ftype == "select" {
+					maxSelect := intVal(fm, "maxSelect", 1)
+					if maxSelect == 0 {
+						maxSelect = 1
+					}
+					if maxSelect > 1 {
+						verr.add("fields", fmt.Sprintf("Field %q: multi-select fields cannot be indexed.", fname))
+						continue
+					}
+				}
+				if boolVal(fm, "primaryKey") {
+					verr.add("fields", fmt.Sprintf("Field %q: primary key field cannot be indexed.", fname))
+					continue
+				}
+				indexedCount++
+			}
 		}
+	}
+	if indexedCount > maxIndexedFields {
+		verr.add("fields", fmt.Sprintf("Too many indexed fields (max %d).", maxIndexedFields))
 	}
 
 	if !verr.empty() {

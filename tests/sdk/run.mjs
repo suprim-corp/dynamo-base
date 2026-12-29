@@ -4,6 +4,7 @@
 //        bun tests/sdk/run.mjs   (or node tests/sdk/run.mjs)
 import { assert, client, isClientError, step, totalSteps } from "./harness.mjs"
 import { runAuthFlow } from "./auth-flow.mjs"
+import { runIndexFlow } from "./index-flow.mjs"
 
 const baseUrl = process.env.DYNAMO_BASE_URL
 const adminEmail = process.env.POCKETBASE_SUPERUSER_EMAIL
@@ -174,6 +175,7 @@ await step("superuser delete removes the record", async () => {
 })
 
 await runAuthFlow(pb, baseUrl)
+await runIndexFlow(pb, baseUrl)
 
 console.log(`ALL ${totalSteps()} POCKETBASE SDK STEPS PASSED`)
 process.exit(0)

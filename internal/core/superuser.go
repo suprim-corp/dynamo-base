@@ -84,7 +84,7 @@ func (a *App) UpsertSuperuser(ctx context.Context, email, password string) (map[
 		if err != nil {
 			return nil, err
 		}
-		if err := a.st.PutRecord(ctx, collectionID(col), rec); err != nil {
+		if err := a.st.PutRecord(ctx, collectionID(col), existing, rec, indexedFields(col)); err != nil {
 			return nil, err
 		}
 		return presentRecord(col, rec, nil, true), nil
@@ -101,7 +101,7 @@ func (a *App) UpsertSuperuser(ctx context.Context, email, password string) (map[
 	if err != nil {
 		return nil, err
 	}
-	if err := a.st.CreateRecord(ctx, collectionID(col), rec); err != nil {
+	if err := a.st.CreateRecord(ctx, collectionID(col), rec, indexedFields(col)); err != nil {
 		return nil, err
 	}
 	return presentRecord(col, rec, nil, true), nil

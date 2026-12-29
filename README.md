@@ -31,20 +31,89 @@ surface in Go on a purpose-built DynamoDB layout instead. It reuses the same
 One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 `gsi1pk`/`gsi1sk`:
 
-| Item                  | pk                                 | sk     | Attributes                                                                           |
-|-----------------------|------------------------------------|--------|--------------------------------------------------------------------------------------|
-| Collection            | `collection#<id>`                  | `meta` | `data` (collection JSON)                                                             |
-| Collection name alias | `collection_name#<name>`           | `meta` | `id`                                                                                 |
-| Record                | `record#<collectionId>#<recordId>` | `data` | `data` (record JSON), `gsi1pk=records#<collectionId>`, `gsi1sk=<created>#<recordId>` |
+| Item                  | pk                                                          | sk                                       | Attributes                                                                                                         |
+|-----------------------|-------------------------------------------------------------|------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| Collection            | `collection#<id>`                                           | `meta`                                   | `data` (collection JSON)                                                                                           |
+| Collection name alias | `collection_name#<name>`                                    | `meta`                                   | `id`                                                                                                               |
+| Record                | `record#<collectionId>#<recordId>`                          | `data`                                   | `data` (record JSON), `gsi1pk=records#<collectionId>`, `gsi1sk=<created>#<recordId>`                               |
+| Eq index entry        | `idxeq#<collectionId>#<field>#<hex(encoded value)>`         | `<created>#<recordId>`                   | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
+| Sort index entry      | `idxsort#<collectionId>#<field>`                            | `<encoded value>\0\0<recordId>`          | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
 
 - Collection creation, rename and deletion update metadata and the name alias in
   a single `TransactWriteItems` call with condition expressions for uniqueness.
 - Record JSON is stored as a DynamoDB Map, preserving JSON types (numbers as
   `N`, arrays as `L`, objects as `M`, strings as `S`, null as `NULL`).
-- Listing a collection queries `gsi1` ordered by `created` + id.
-- `totalItems` comes from the fetched set, matching PocketBase's pagination
+- Record writes and their index entries are committed in one
+  `TransactWriteItems` call. Updates diff old and new entries (removing old
+  values, adding new ones); deletes remove the record and all its entries.
+- Sort index keys encode values in an order-preserving form (numbers as
+  IEEE-754 bit patterns, strings with NUL escaping, missing values first) so
+  DynamoDB range queries and `ScanIndexForward` match filter/sort semantics.
+- Collection truncation, deletion and index rebuilds scan the base table with
+  strong consistency and remove old index entries.
+- Listing with no usable index queries `gsi1` ordered by `created` + id.
+- `totalItems` comes from the matched records, matching PocketBase's pagination
   envelope (`page`, `perPage`, `totalItems`, `totalPages`); `skipTotal=1`
   returns `-1` totals like PocketBase.
+
+## Declared indexes and query pushdown
+
+Mark scalar fields with `"indexed": true` in a collection schema to create
+index entries for them. Supported types: `text`, `email`, `url`, `editor`,
+`number`, `bool`, `date`, and single-value `select`. Multi-value `select`,
+`relation`, `file`, `json` and the primary key field cannot be indexed. Up to
+20 fields per collection can be indexed; indexed string values are capped at
+400 bytes so their keys stay under DynamoDB's key size limits.
+
+The query planner pushes down at most one index:
+
+- **Sort by an indexed field** (`sort=views`, `sort=-views`): queries that
+  field's sort index in order. Range conditions on the same field
+  (`views >= 10 && views < 20`) become sort-key bounds; equality conditions use
+  `begins_with`. Records missing the field are included (nulls sort first
+  ascending and last descending, matching in-memory sorting).
+- **Equality on an indexed field with the default/`created` sort**: queries the
+  eq index partition, ordered by `created`. Empty-string equality is not pushed
+  down because PocketBase matches NULL records as `""`.
+- **Range on an indexed field with the default/`created` sort**: queries the
+  sort index range, then sorts matching records in memory.
+- **No usable condition**: falls back to `gsi1` and in-memory filtering/sorting.
+
+All API rules and the full filter expression are still evaluated in memory
+against candidates, so pushdown only narrows the candidate set and multiple
+conditions on different fields stay correct. Filter functions and macros are
+not pushed down.
+
+### Cursor pagination
+
+Pass `cursor=` (empty on the first request) to use keyset pagination instead of
+`page` offsets:
+
+```bash
+curl 'http://127.0.0.1:8090/api/collections/posts/records?sort=views&perPage=2&cursor='
+# -> {"page":1,"perPage":2,"totalItems":-1,"totalPages":-1,"items":[...],"nextCursor":"<token>"}
+curl 'http://127.0.0.1:8090/api/collections/posts/records?sort=views&perPage=2&cursor=<token>'
+```
+
+Cursor mode is available when the query is ordered by an indexed sort or by
+`created` (the default); otherwise the API returns a 400 `cursor` validation
+error. Cursor responses report `totalItems`/`totalPages` as `-1` and omit
+`nextCursor` on the last page. Cursors are opaque DynamoDB keys and are bound
+to the query's index partition (using a cursor from a different query returns
+400).
+
+### Reindexing
+
+Changing which fields are indexed triggers a synchronous rebuild of the
+collection's index entries. Records whose values cannot be indexed (for
+example a string longer than 400 bytes) make the schema update fail before it
+is saved. `dynamo-base reindex <collection>` rebuilds entries manually from
+stored records, for example after restoring a backup or recovering from an
+interrupted rebuild:
+
+```bash
+go run . reindex posts
+```
 
 ## Request flow
 
@@ -57,8 +126,10 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
    macros resolved from the request context. `null` rule means superuser only;
    `""` means public.
 3. Records are validated against the collection schema (unknown/required
-   fields, types, email format, password min length, unique auth email), then
-   written with `PutItem` (`attribute_not_exists(pk)` on create).
+   fields, types, email format, password min length, unique auth email, indexed
+   value limits), then written with `TransactWriteItems`: the record item uses
+   `attribute_not_exists(pk)` on create and `attribute_exists(pk)` on update,
+   alongside its index entries.
 4. Responses contain schema fields only; `password`/`tokenKey` never leave the
    server, hidden fields require a superuser, and the auth `email` is gated by
    `emailVisibility` unless the caller owns the record.
@@ -71,7 +142,7 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 | GET/POST         | `/api/collections`                                 | superuser only, supports `filter`/`sort`/`page`/`perPage`     |
 | GET/PATCH/DELETE | `/api/collections/{idOrName}`                      | superuser only; rename updates alias                          |
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
-| GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields` |
+| GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields`/`cursor` |
 | GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}`                                     |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
@@ -90,16 +161,30 @@ existence validation.
 
 These are deliberate for the first version and are the places to optimize next:
 
-- **Listing is O(N) per collection request.** Every record of the collection is
-  read through `gsi1`, then rules/filters/sorts are applied in memory. Small and
-  medium collections work; large collections need filter pushdown (declared
-  indexes in an index table or per-collection GSIs) and cursor pagination.
-- **GSI eventual consistency.** A read immediately after a write may briefly
-  miss the record on real AWS (DynamoDB Local is synchronous).
+- **Unindexed listings are still O(N).** Without a usable indexed condition or
+  indexed sort, the whole collection is read through `gsi1` and filtered/sorted
+  in memory. Declare `indexed: true` on fields used in `filter`/`sort`.
+- **One index per query.** Queries push down at most one indexed field; there
+  are no composite indexes, so filtering on field A while sorting by field B
+  reads the candidates of whichever single index the planner chooses.
+- **Write amplification.** Each indexed field adds up to two index items per
+  record; an update that changes all indexed fields writes/deletes up to 4
+  actions per field inside the same transaction (capped at 20 indexed fields to
+  stay under DynamoDB's 100-action limit).
+- **Synchronous schema rebuilds.** Changing indexed fields rescans the
+  collection and rewrites its index entries in the request; for very large
+  collections run schema changes during maintenance.
+- **GSI eventual consistency.** `QueryAll` listings read `gsi1` and may briefly
+  miss a record after a write on real AWS (DynamoDB Local is synchronous).
+  Index-partition queries (`eq`/`range`) read the base table with consistent
+  reads.
 - **Hot partition.** All records of one collection share the `records#<id>`
-  GSI partition, bounded by DynamoDB's per-partition throughput and the 10 GB
-  item-collection limit. Sharding the listing index or using a table per large
-  collection is the scale-out path.
+  GSI partition and each index partition shares one key, bounded by DynamoDB's
+  per-partition throughput and the 10 GB item-collection limit. Sharding or
+  table-per-large-collection partitioning is the scale-out path.
+- **Index value limits.** Indexed string values are capped at 400 bytes; values
+  exceeding that fail validation on write (and schema changes validate existing
+  records first).
 - **Item size.** A record (including JSON fields) must fit DynamoDB's 400 KB
   item limit, lower than PocketBase's default request limits.
 - **Not implemented yet:** realtime SSE (needs DynamoDB Streams + WebSocket or
@@ -170,7 +255,8 @@ test run uses a unique table name.
 `TestPocketBaseSDK` drives the API through the official PocketBase JS SDK
 (`tests/sdk/run.mjs`): health, superuser auth, collections, record CRUD,
 `pb.filter`, pagination, `fields` projection, API rules, auth sign-up, login,
-refresh, `emailVisibility` and token-based owner access. It needs the SDK
+refresh, `emailVisibility`, token-based owner access, declared indexes, index
+reconciliation on updates/deletes, and cursor pagination. It needs the SDK
 installed and `bun` or `node` on PATH, and is skipped otherwise:
 
 ```bash

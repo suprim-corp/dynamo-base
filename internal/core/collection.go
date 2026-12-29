@@ -36,6 +36,7 @@ type FieldDef struct {
 	Max        int
 	Cost       int
 	Pattern    string
+	Indexed    bool
 	OnCreate   bool
 	OnUpdate   bool
 }
@@ -52,6 +53,20 @@ func collectionType(col map[string]any) string {
 
 func collectionIsAuth(col map[string]any) bool {
 	return collectionType(col) == CollectionTypeAuth
+}
+
+const maxIndexedFields = 20
+
+// indexedFields returns the schema field names marked with indexed=true, in
+// schema order.
+func indexedFields(col map[string]any) []string {
+	var out []string
+	for _, f := range collectionFields(col) {
+		if f.Indexed {
+			out = append(out, f.Name)
+		}
+	}
+	return out
 }
 
 func collectionFields(col map[string]any) []FieldDef {
@@ -89,6 +104,7 @@ func fieldDefFromMap(m map[string]any) FieldDef {
 		Max:        int(intVal(m, "max", 0)),
 		Cost:       int(intVal(m, "cost", 0)),
 		Pattern:    strVal(m, "pattern"),
+		Indexed:    boolVal(m, "indexed"),
 		OnCreate:   boolVal(m, "onCreate"),
 		OnUpdate:   boolVal(m, "onUpdate"),
 	}

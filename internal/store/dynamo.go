@@ -39,6 +39,10 @@ type DynamoConfig struct {
 //	record#<cid>#<rid>       data  -> data: record object
 //	                                   gsi1pk: records#<cid>
 //	                                   gsi1sk: <created>#<rid>
+//	idxeq#<cid>#<field>#<hex(value)>  <created>#<rid> -> rid: <rid>
+//	                                   gsi1pk: indexes#<cid>, gsi1sk: <pk>
+//	idxsort#<cid>#<field>    <encoded value>\0\0<rid> -> rid: <rid>
+//	                                   gsi1pk: indexes#<cid>, gsi1sk: <pk>
 type Dynamo struct {
 	table  string
 	client *dynamodb.Client
