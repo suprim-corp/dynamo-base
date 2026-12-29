@@ -36,7 +36,7 @@ func TestBodyLimitReturns413(t *testing.T) {
 		t.Fatalf("413 body = %v", out)
 	}
 
-	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/realtime", strings.NewReader(`{"clientId":"`+strings.Repeat("a", 100)+`"}`))
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/realtime", strings.NewReader(`{"clientId":"x"}`+strings.Repeat(" ", 500)))
 	req.Header.Set("Content-Type", "application/json")
 	req.ContentLength = -1
 	resp, err = http.DefaultClient.Do(req)
@@ -45,7 +45,37 @@ func TestBodyLimitReturns413(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Fatalf("chunked limit status = %d, want 413", resp.StatusCode)
+		t.Fatalf("chunked trailing padding status = %d, want 413", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/health", strings.NewReader(strings.Repeat("x", 500)))
+	req.ContentLength = -1
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("chunked GET body status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestDecodeBodyRejectsTrailingJSON(t *testing.T) {
+	srv, err := api.NewWithConfig(nil, api.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/realtime", strings.NewReader(`{"clientId":"x"}{"clientId":"y"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("trailing JSON status = %d, want 400", resp.StatusCode)
 	}
 }
 

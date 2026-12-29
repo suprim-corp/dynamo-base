@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -51,7 +53,25 @@ func bodyLimitMiddleware(cfg Config, next http.Handler) http.Handler {
 			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+		if r.ContentLength < 0 {
+			limit := cfg.MaxBodyBytes
+			if limit < 1<<62 {
+				limit++
+			}
+			data, err := io.ReadAll(io.LimitReader(r.Body, limit))
+			_ = r.Body.Close()
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "Failed to read request body.", nil)
+				return
+			}
+			if int64(len(data)) > cfg.MaxBodyBytes {
+				writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -64,13 +84,14 @@ func corsMiddleware(cfg Config, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		wildcard := cfg.hasWildcard() && !cfg.AllowCredentials
 		normalized, err := normalizeOrigin(origin)
-		if err != nil || !(sameOrigin(r, normalized) || cfg.originAllowed(normalized)) {
+		if !wildcard && (err != nil || !(sameOrigin(r, normalized) || cfg.originAllowed(normalized))) {
 			writeError(w, http.StatusForbidden, "Origin is not allowed.", nil)
 			return
 		}
 
-		if cfg.hasWildcard() && !cfg.AllowCredentials {
+		if wildcard {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -120,7 +141,8 @@ func sameOrigin(r *http.Request, origin string) bool {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return strings.EqualFold(origin, scheme+"://"+r.Host)
+	requestOrigin, err := normalizeOrigin(scheme + "://" + r.Host)
+	return err == nil && origin == requestOrigin
 }
 
 func addVary(h http.Header, value string) {

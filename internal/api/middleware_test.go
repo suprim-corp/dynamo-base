@@ -18,6 +18,7 @@ func TestCORSConfigValidation(t *testing.T) {
 	}{
 		{name: "defaults", cfg: api.Config{}},
 		{name: "valid normalized", cfg: api.Config{AllowedOrigins: []string{"https://App.Example.com/", "http://localhost:5173"}}},
+		{name: "default ports normalized", cfg: api.Config{AllowedOrigins: []string{"https://App.Example.com:443", "http://localhost:80"}}},
 		{name: "wildcard", cfg: api.Config{AllowedOrigins: []string{"*"}}},
 		{name: "wildcard with credentials", cfg: api.Config{AllowedOrigins: []string{"*"}, AllowCredentials: true}, wantErr: true},
 		{name: "bad scheme", cfg: api.Config{AllowedOrigins: []string{"ftp://example.com"}}, wantErr: true},
@@ -189,6 +190,66 @@ func TestCORSPreflight(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("disallowed header status = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestCORSDefaultPortsAndSameOriginExplicitPort(t *testing.T) {
+	srv, err := api.NewWithConfig(nil, api.Config{AllowedOrigins: []string{"https://App.Example.com:443/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/health", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Access-Control-Allow-Origin") != "https://app.example.com" {
+		t.Fatalf("default-port allowlist status = %d ACAO = %q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+
+	srv, err = api.NewWithConfig(nil, api.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := httptest.NewServer(srv)
+	defer same.Close()
+	req, _ = http.NewRequest(http.MethodGet, same.URL+"/api/health", nil)
+	req.Host = "app.example.com:80"
+	req.Header.Set("Origin", "http://app.example.com")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Access-Control-Allow-Origin") != "http://app.example.com" {
+		t.Fatalf("same-origin default port status = %d ACAO = %q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestCORSWildcardOpaqueOrigin(t *testing.T) {
+	srv, err := api.NewWithConfig(nil, api.Config{AllowedOrigins: []string{"*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/health", nil)
+	req.Header.Set("Origin", "null")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("wildcard opaque origin status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("wildcard opaque ACAO = %q, want *", got)
 	}
 }
 

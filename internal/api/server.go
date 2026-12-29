@@ -141,6 +141,13 @@ func decodeBody(r *http.Request) (map[string]any, error) {
 		}
 		return nil, err
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, errors.New("request body must contain a single JSON object")
+		}
+		return nil, err
+	}
 	if body == nil {
 		body = map[string]any{}
 	}
