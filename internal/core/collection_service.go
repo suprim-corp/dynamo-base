@@ -312,5 +312,11 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err != nil {
 		return err
 	}
-	return a.st.DeleteRecords(ctx, collectionID(col))
+	if err := a.st.DeleteRecords(ctx, collectionID(col)); err != nil {
+		return err
+	}
+	if collectionIsAuth(col) {
+		a.realtime.resetAuthForCollection(collectionID(col))
+	}
+	return nil
 }

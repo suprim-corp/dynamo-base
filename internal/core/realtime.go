@@ -124,6 +124,12 @@ func (b *RealtimeBroker) resetAuthForCollection(cid string) {
 	}
 }
 
+func (b *RealtimeBroker) syncAuthRecord(col map[string]any, action string, record map[string]any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.syncAuthClientLocked(col, action, record)
+}
+
 func (b *RealtimeBroker) syncAuthClientLocked(col map[string]any, action string, record map[string]any) {
 	if !collectionIsAuth(col) {
 		return

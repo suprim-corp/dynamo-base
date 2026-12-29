@@ -49,7 +49,6 @@ type Dynamo struct {
 	table        string
 	client       *dynamodb.Client
 	streamClient *dynamodbstreams.Client
-	streamARN    string
 }
 
 // NewDynamo constructs the client and ensures the backing table exists.
@@ -161,58 +160,6 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("table %q did not become active in time", d.table)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-}
-
-// ensureStream enables DynamoDB Streams with NEW_AND_OLD_IMAGES when needed
-// and records the latest stream ARN for the consumer.
-func (d *Dynamo) ensureStream(ctx context.Context) error {
-	out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
-		TableName: aws.String(d.table),
-	})
-	if err != nil {
-		return fmt.Errorf("describe table %q: %w", d.table, err)
-	}
-	tbl := out.Table
-	enabled := tbl.StreamSpecification != nil && aws.ToBool(tbl.StreamSpecification.StreamEnabled)
-	correctView := tbl.StreamSpecification != nil &&
-		tbl.StreamSpecification.StreamViewType == types.StreamViewTypeNewAndOldImages
-	if !enabled || !correctView {
-		_, err = d.client.UpdateTable(ctx, &dynamodb.UpdateTableInput{
-			TableName: aws.String(d.table),
-			StreamSpecification: &types.StreamSpecification{
-				StreamEnabled:  aws.Bool(true),
-				StreamViewType: types.StreamViewTypeNewAndOldImages,
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("enable stream on table %q: %w", d.table, err)
-		}
-	}
-
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
-			TableName: aws.String(d.table),
-		})
-		if err == nil && out.Table != nil {
-			enabled := out.Table.StreamSpecification != nil &&
-				aws.ToBool(out.Table.StreamSpecification.StreamEnabled)
-			correctView := out.Table.StreamSpecification != nil &&
-				out.Table.StreamSpecification.StreamViewType == types.StreamViewTypeNewAndOldImages
-			if enabled && correctView && aws.ToString(out.Table.LatestStreamArn) != "" {
-				d.streamARN = aws.ToString(out.Table.LatestStreamArn)
-				return nil
-			}
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("stream for table %q did not become ready in time", d.table)
 		}
 		select {
 		case <-ctx.Done():

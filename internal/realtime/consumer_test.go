@@ -2,8 +2,10 @@ package realtime_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,14 +39,16 @@ func newStreamTestStore(t *testing.T) *store.Dynamo {
 
 func startConsumer(t *testing.T, d *store.Dynamo, events chan<- publishedEvent) (context.CancelFunc, <-chan struct{}) {
 	t.Helper()
+	return startConsumerWithPublisher(t, d, func(_ context.Context, action, collectionID string, record map[string]any) error {
+		events <- publishedEvent{action: action, collectionID: collectionID, record: record}
+		return nil
+	})
+}
+
+func startConsumerWithPublisher(t *testing.T, d *store.Dynamo, publish realtime.Publisher) (context.CancelFunc, <-chan struct{}) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	consumer, err := realtime.NewConsumer(ctx, d,
-		func(_ context.Context, action, collectionID string, record map[string]any) error {
-			events <- publishedEvent{action: action, collectionID: collectionID, record: record}
-			return nil
-		},
-		realtime.WithPollInterval(20*time.Millisecond),
-	)
+	consumer, err := realtime.NewConsumer(ctx, d, publish, realtime.WithPollInterval(20*time.Millisecond))
 	if err != nil {
 		cancel()
 		t.Fatalf("NewConsumer: %v", err)
@@ -126,5 +130,42 @@ func TestConsumerResumesFromCheckpointWithoutReplaying(t *testing.T) {
 	case extra := <-events2:
 		t.Fatalf("checkpoint replay delivered extra event: %+v", extra)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestConsumerRetriesPublishErrorWithoutDroppingBatch(t *testing.T) {
+	d := newStreamTestStore(t)
+	ctx := context.Background()
+	var attempts atomic.Int32
+	firstFailure := make(chan struct{}, 1)
+	events := make(chan publishedEvent, 8)
+	cancel, done := startConsumerWithPublisher(t, d, func(_ context.Context, action, collectionID string, record map[string]any) error {
+		if attempts.Add(1) == 1 {
+			firstFailure <- struct{}{}
+			return errors.New("transient publish failure")
+		}
+		events <- publishedEvent{action: action, collectionID: collectionID, record: record}
+		return nil
+	})
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	rec := map[string]any{"id": "recrt0000000003", "created": "2026-01-01 00:00:03.000Z", "title": "retry"}
+	if err := d.CreateRecord(ctx, "cidrt0000000002", rec, store.RecordIndex{}); err != nil {
+		t.Fatalf("CreateRecord: %v", err)
+	}
+	select {
+	case <-firstFailure:
+	case <-time.After(5 * time.Second):
+		t.Fatal("publish was not attempted")
+	}
+	ev := nextEvent(t, events, 5*time.Second)
+	if ev.action != "create" || ev.record["title"] != "retry" {
+		t.Fatalf("event after retry = %+v", ev)
+	}
+	if attempts.Load() < 2 {
+		t.Fatalf("publish attempts = %d, want at least 2", attempts.Load())
 	}
 }

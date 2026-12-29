@@ -191,10 +191,13 @@ The server runs a DynamoDB Streams consumer and publishes record-level changes
 (collection metadata, index entries and checkpoints are ignored). Checkpoints
 are stored per consumer scope and shard. The first start for a scope begins at
 `LATEST` (no historical replay); restarts resume after the saved sequence
-number. After resharding, child shards are read from `TRIM_HORIZON` once the
-parent shard closes. Delivery is at-least-once with a short in-process event-id
-dedupe window: a crash between broadcast and checkpoint save can replay an
-event.
+number. Closed historical shards without a checkpoint are skipped. When a
+followed parent shard closes, its child starts at the child's starting sequence
+so live handoff does not replay history. Expired iterators resume after the
+saved checkpoint (or `LATEST` when none); only `TrimmedDataAccessException`
+falls back to `TRIM_HORIZON`. Delivery is at-least-once with a short in-process
+event-id dedupe window: a crash between broadcast and checkpoint save can
+replay an event.
 
 SSE connections close after 5 minutes idle or 30 minutes regardless of
 activity, matching PocketBase, and the SDK reconnects. The stream poll interval
@@ -305,9 +308,11 @@ These are deliberate for the first version and are the places to optimize next:
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
 Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
-without the stream gets it enabled on startup. Enabling it needs
-`dynamodb:UpdateTable` once; the consumer needs `dynamodb:DescribeStream`,
-`dynamodb:GetShardIterator` and `dynamodb:GetRecords`.
+without the stream gets it enabled on startup. An existing stream with another
+view type is disabled and re-enabled with `NEW_AND_OLD_IMAGES`. Enabling it
+needs `dynamodb:UpdateTable` once; the consumer needs
+`dynamodb:DescribeStream`, `dynamodb:GetShardIterator` and
+`dynamodb:GetRecords`.
 
 ## Quick start (DynamoDB Local)
 

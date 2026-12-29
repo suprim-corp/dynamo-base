@@ -56,6 +56,9 @@ type Consumer struct {
 	discoverEvery time.Duration
 	instanceID    string
 	shards        map[string]*shardCursor
+	finished      map[string]struct{}
+	followed      map[string]struct{}
+	streamARN     string
 	lastDiscovery time.Time
 	seen          map[string]struct{}
 	seenOrder     []string
@@ -70,6 +73,8 @@ func NewConsumer(ctx context.Context, d *store.Dynamo, publish Publisher, opts .
 		discoverEvery: defaultDiscoverInterval,
 		instanceID:    "default",
 		shards:        map[string]*shardCursor{},
+		finished:      map[string]struct{}{},
+		followed:      map[string]struct{}{},
 		seen:          map[string]struct{}{},
 	}
 	for _, opt := range opts {
@@ -119,12 +124,16 @@ func (c *Consumer) pollOnce(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if isStreamResetError(err) {
+			switch {
+			case isExpiredIteratorError(err):
+				c.resetShard(ctx, id, false)
+				return nil
+			case isTrimmedAccessError(err):
 				c.resetShard(ctx, id, true)
 				return nil
+			default:
+				return err
 			}
-			c.resetShard(ctx, id, false)
-			return err
 		}
 	}
 	return nil
@@ -167,6 +176,7 @@ func (c *Consumer) pollShard(ctx context.Context, id string) error {
 	}
 	if next == "" {
 		delete(c.shards, id)
+		c.finished[id] = struct{}{}
 		return nil
 	}
 	st.iterator = next
@@ -188,6 +198,7 @@ func (c *Consumer) markSeen(eventID string) {
 		delete(c.seen, oldest)
 	}
 }
+
 func streamAction(rec store.StreamRecord) (string, map[string]any, bool) {
 	switch rec.EventName {
 	case "INSERT":

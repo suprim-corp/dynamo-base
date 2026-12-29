@@ -15,9 +15,27 @@ import (
 
 // StreamShard describes one shard of the table's DynamoDB stream.
 type StreamShard struct {
-	ID       string
-	ParentID string
+	ID                     string
+	ParentID               string
+	StartingSequenceNumber string
+	EndingSequenceNumber   string
 }
+
+// Closed reports whether the shard has an ending sequence number, meaning no
+// more records will be written to it.
+func (s StreamShard) Closed() bool {
+	return s.EndingSequenceNumber != ""
+}
+
+// StreamStart selects the initial position of a shard iterator.
+type StreamStart string
+
+const (
+	StreamStartLatest        StreamStart = "LATEST"
+	StreamStartTrimHorizon   StreamStart = "TRIM_HORIZON"
+	StreamStartAfterSequence StreamStart = "AFTER_SEQUENCE_NUMBER"
+	StreamStartAtSequence    StreamStart = "AT_SEQUENCE_NUMBER"
+)
 
 // StreamRecord is a decoded record-level change from the table stream.
 // Collection metadata, index entries and checkpoints are filtered out.
@@ -31,22 +49,24 @@ type StreamRecord struct {
 	OldRecord      map[string]any
 }
 
-// StreamARN returns the table's latest stream ARN.
+// StreamARN returns the table's current stream ARN. It always asks the table
+// so an externally disabled and re-enabled stream is picked up instead of
+// serving a stale cached ARN.
 func (d *Dynamo) StreamARN(ctx context.Context) (string, error) {
-	if d.streamARN != "" {
-		return d.streamARN, nil
-	}
 	out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 		TableName: aws.String(d.table),
 	})
 	if err != nil {
 		return "", fmt.Errorf("describe table %q: %w", d.table, err)
 	}
-	arn := aws.ToString(out.Table.LatestStreamArn)
-	if arn == "" {
+	spec := out.Table.StreamSpecification
+	if spec == nil || !aws.ToBool(spec.StreamEnabled) {
 		return "", fmt.Errorf("table %q has no stream enabled", d.table)
 	}
-	d.streamARN = arn
+	arn := aws.ToString(out.Table.LatestStreamArn)
+	if arn == "" {
+		return "", fmt.Errorf("table %q has no stream ARN yet", d.table)
+	}
 	return arn, nil
 }
 
@@ -77,10 +97,15 @@ func (d *Dynamo) DescribeStreamShards(ctx context.Context) ([]StreamShard, error
 			if sh.ShardId == nil || *sh.ShardId == "" {
 				continue
 			}
-			out = append(out, StreamShard{
+			shard := StreamShard{
 				ID:       *sh.ShardId,
 				ParentID: aws.ToString(sh.ParentShardId),
-			})
+			}
+			if sh.SequenceNumberRange != nil {
+				shard.StartingSequenceNumber = aws.ToString(sh.SequenceNumberRange.StartingSequenceNumber)
+				shard.EndingSequenceNumber = aws.ToString(sh.SequenceNumberRange.EndingSequenceNumber)
+			}
+			out = append(out, shard)
 		}
 		if aws.ToString(desc.LastEvaluatedShardId) == "" {
 			return out, nil
@@ -89,10 +114,10 @@ func (d *Dynamo) DescribeStreamShards(ctx context.Context) ([]StreamShard, error
 	}
 }
 
-// StreamShardIterator creates a shard iterator. A non-empty checkpoint resumes
-// after that sequence number; otherwise the iterator starts at TRIM_HORIZON when
-// trimHorizon is true, or LATEST by default.
-func (d *Dynamo) StreamShardIterator(ctx context.Context, shardID, checkpoint string, trimHorizon bool) (string, error) {
+// StreamShardIterator creates a shard iterator at the requested start mode.
+// Sequence-based modes require a non-empty sequence number; position-based
+// modes ignore it.
+func (d *Dynamo) StreamShardIterator(ctx context.Context, shardID, sequence string, start StreamStart) (string, error) {
 	arn, err := d.StreamARN(ctx)
 	if err != nil {
 		return "", err
@@ -101,12 +126,21 @@ func (d *Dynamo) StreamShardIterator(ctx context.Context, shardID, checkpoint st
 		StreamArn: aws.String(arn),
 		ShardId:   aws.String(shardID),
 	}
-	switch {
-	case checkpoint != "":
-		input.ShardIteratorType = streamtypes.ShardIteratorTypeAfterSequenceNumber
-		input.SequenceNumber = aws.String(checkpoint)
-	case trimHorizon:
+	switch start {
+	case StreamStartTrimHorizon:
 		input.ShardIteratorType = streamtypes.ShardIteratorTypeTrimHorizon
+	case StreamStartAfterSequence:
+		if sequence == "" {
+			return "", errors.New("get shard iterator: AFTER_SEQUENCE_NUMBER requires a sequence number")
+		}
+		input.ShardIteratorType = streamtypes.ShardIteratorTypeAfterSequenceNumber
+		input.SequenceNumber = aws.String(sequence)
+	case StreamStartAtSequence:
+		if sequence == "" {
+			return "", errors.New("get shard iterator: AT_SEQUENCE_NUMBER requires a sequence number")
+		}
+		input.ShardIteratorType = streamtypes.ShardIteratorTypeAtSequenceNumber
+		input.SequenceNumber = aws.String(sequence)
 	default:
 		input.ShardIteratorType = streamtypes.ShardIteratorTypeLatest
 	}
