@@ -3,6 +3,10 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
 const (
@@ -36,6 +40,7 @@ type FieldDef struct {
 	Max        int
 	Cost       int
 	Pattern    string
+	Indexed    bool
 	OnCreate   bool
 	OnUpdate   bool
 }
@@ -52,6 +57,68 @@ func collectionType(col map[string]any) string {
 
 func collectionIsAuth(col map[string]any) bool {
 	return collectionType(col) == CollectionTypeAuth
+}
+
+// maxIndexedFields keeps a single record transaction under DynamoDB's
+// 100-action limit: each field can contribute up to 3 index items on create
+// and up to 6 delete/put actions on update, plus the record and guard items.
+const maxIndexedFields = 15
+
+// indexedFields returns the schema field names marked with indexed=true, in
+// schema order.
+func indexedFields(col map[string]any) []string {
+	var out []string
+	for _, f := range collectionFields(col) {
+		if f.Indexed {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
+func indexedFieldSpecs(col map[string]any) []store.IndexField {
+	var out []store.IndexField
+	for _, f := range collectionFields(col) {
+		if f.Indexed {
+			out = append(out, store.IndexField{Name: f.Name, Type: f.Type})
+		}
+	}
+	return out
+}
+
+// indexSignature identifies the encoded index layout. It includes field types
+// because the encoding/coercion of values depends on the declared type.
+func indexSignature(col map[string]any) string {
+	specs := indexedFieldSpecs(col)
+	parts := make([]string, 0, len(specs))
+	for _, f := range specs {
+		parts = append(parts, f.Name+":"+f.Type)
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, "|")
+}
+
+// indexesReady reports whether the active index generation matches the
+// current schema. While a generation is being built or after an interrupted
+// rebuild, queries must fall back to scanning until the switch completes.
+func indexesReady(col map[string]any) bool {
+	return strVal(col, "indexBuildGen") == "" && strVal(col, "indexGen") != "" &&
+		strVal(col, "indexSig") == indexSignature(col)
+}
+
+// recordIndexState returns the index generation writes must update: the
+// generation being built when a rebuild is pending, otherwise the active one.
+func recordIndexState(col map[string]any) store.RecordIndex {
+	gen := strVal(col, "indexBuildGen")
+	if gen == "" {
+		gen = strVal(col, "indexGen")
+	}
+	return store.RecordIndex{
+		Generation: gen,
+		Fields:     indexedFieldSpecs(col),
+		ActiveGen:  strVal(col, "indexGen"),
+		BuildGen:   strVal(col, "indexBuildGen"),
+	}
 }
 
 func collectionFields(col map[string]any) []FieldDef {
@@ -89,6 +156,7 @@ func fieldDefFromMap(m map[string]any) FieldDef {
 		Max:        int(intVal(m, "max", 0)),
 		Cost:       int(intVal(m, "cost", 0)),
 		Pattern:    strVal(m, "pattern"),
+		Indexed:    boolVal(m, "indexed"),
 		OnCreate:   boolVal(m, "onCreate"),
 		OnUpdate:   boolVal(m, "onUpdate"),
 	}

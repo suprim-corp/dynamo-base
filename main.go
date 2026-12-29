@@ -22,6 +22,7 @@ const usageText = `dynamo-base is a PocketBase-compatible API running on Amazon 
 Usage:
   dynamo-base serve [--http 127.0.0.1:8090]
   dynamo-base superuser upsert <email> <password>
+  dynamo-base reindex <collection>
 
 Environment:
   DYNAMO_BASE_TABLE     DynamoDB table name (default "dynamo_base")
@@ -47,6 +48,8 @@ func run(args []string) error {
 		return runServe(args[1:])
 	case "superuser":
 		return runSuperuser(args[1:])
+	case "reindex":
+		return runReindex(args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usageText)
 		return nil
@@ -102,6 +105,30 @@ func runServe(args []string) error {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	return nil
+}
+
+func runReindex(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: dynamo-base reindex <collection>")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	st, err := loadStore(ctx)
+	if err != nil {
+		return err
+	}
+	app := core.New(st)
+
+	count, err := app.ReindexCollection(ctx, args[0])
+	if err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("collection %q not found", args[0])
+		}
+		return err
+	}
+	fmt.Printf("Successfully reindexed %d records of collection %q.\n", count, args[0])
 	return nil
 }
 

@@ -2,14 +2,50 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
+
+const maxTransactItems = 100
+
+func (d *Dynamo) indexStateGuard(collectionID string, index RecordIndex) (types.TransactWriteItem, bool) {
+	if index.ActiveGen == "" {
+		return types.TransactWriteItem{}, false
+	}
+	condition := "attribute_exists(pk) AND attribute_not_exists(#data.#build) AND #data.#gen = :active"
+	values := map[string]types.AttributeValue{":active": sAttr(index.ActiveGen)}
+	if index.BuildGen != "" {
+		condition = "attribute_exists(pk) AND #data.#build = :build AND #data.#gen = :active"
+		values[":build"] = sAttr(index.BuildGen)
+	}
+	return types.TransactWriteItem{
+		ConditionCheck: &types.ConditionCheck{
+			TableName:           aws.String(d.table),
+			Key:                 map[string]types.AttributeValue{"pk": sAttr(collectionPK(collectionID)), "sk": sAttr(metaSK)},
+			ConditionExpression: aws.String(condition),
+			ExpressionAttributeNames: map[string]string{
+				"#data":  "data",
+				"#gen":   "indexGen",
+				"#build": "indexBuildGen",
+			},
+			ExpressionAttributeValues: values,
+		},
+	}, true
+}
+
+func newRecordRev() (string, error) {
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
 
 // GetRecord fetches a record by collection id and record id.
 func (d *Dynamo) GetRecord(ctx context.Context, collectionID, recordID string) (map[string]any, error) {
@@ -30,59 +66,206 @@ func (d *Dynamo) GetRecord(ctx context.Context, collectionID, recordID string) (
 	return decodeData(out.Item, "data")
 }
 
-// CreateRecord stores a new record, failing with ErrConflict if the id exists.
-func (d *Dynamo) CreateRecord(ctx context.Context, collectionID string, rec map[string]any) error {
-	err := d.putRecordItem(ctx, collectionID, rec, "attribute_not_exists(pk)")
-	if err != nil {
-		var cond *types.ConditionalCheckFailedException
-		if errors.As(err, &cond) {
-			return ErrConflict
-		}
-	}
-	return err
-}
-
-// PutRecord overwrites an existing record.
-func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, rec map[string]any) error {
-	return d.putRecordItem(ctx, collectionID, rec, "")
-}
-
-func (d *Dynamo) putRecordItem(ctx context.Context, collectionID string, rec map[string]any, condition string) error {
+func (d *Dynamo) recordItem(collectionID string, rec map[string]any) (map[string]types.AttributeValue, error) {
 	id := fmt.Sprint(rec["id"])
 	created := fmt.Sprint(rec["created"])
 	dataAV, err := toAttr(rec)
 	if err != nil {
+		return nil, err
+	}
+	rev, err := newRecordRev()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]types.AttributeValue{
+		"pk":     sAttr(recordPK(collectionID, id)),
+		"sk":     sAttr(recordSK),
+		"data":   dataAV,
+		"rev":    sAttr(rev),
+		"gsi1pk": sAttr(recordsGSIPK(collectionID)),
+		"gsi1sk": sAttr(created + "#" + id),
+	}, nil
+}
+
+// CreateRecord stores a new record and its index entries atomically. It fails
+// with ErrConflict if the id already exists.
+func (d *Dynamo) CreateRecord(ctx context.Context, collectionID string, rec map[string]any, index RecordIndex) error {
+	entry, err := d.recordItem(collectionID, rec)
+	if err != nil {
+		return err
+	}
+	entries, err := d.buildIndexEntries(collectionID, index.Generation, rec, index.Fields)
+	if err != nil {
 		return err
 	}
 
-	input := &dynamodb.PutItemInput{
-		TableName: aws.String(d.table),
-		Item: map[string]types.AttributeValue{
-			"pk":     sAttr(recordPK(collectionID, id)),
-			"sk":     sAttr(recordSK),
-			"data":   dataAV,
-			"gsi1pk": sAttr(recordsGSIPK(collectionID)),
-			"gsi1sk": sAttr(created + "#" + id),
-		},
+	guard, hasGuard := d.indexStateGuard(collectionID, index)
+	items := make([]types.TransactWriteItem, 0, 2+len(entries))
+	if hasGuard {
+		items = append(items, guard)
 	}
-	if condition != "" {
-		input.ConditionExpression = aws.String(condition)
+	items = append(items, types.TransactWriteItem{
+		Put: &types.Put{
+			TableName:           aws.String(d.table),
+			Item:                entry,
+			ConditionExpression: aws.String("attribute_not_exists(pk)"),
+		},
+	})
+	for _, e := range entries {
+		items = append(items, types.TransactWriteItem{
+			Put: &types.Put{TableName: aws.String(d.table), Item: e.item},
+		})
+	}
+	if len(items) > maxTransactItems {
+		return fmt.Errorf("record %s needs %d write actions, limit is %d", rec["id"], len(items), maxTransactItems)
 	}
 
-	_, err = d.client.PutItem(ctx, input)
+	_, err = d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	if err != nil {
+		if hasGuard && isConditionalFailure(err, 0) {
+			return ErrIndexStateChanged
+		}
+		putIdx := 0
+		if hasGuard {
+			putIdx = 1
+		}
+		if isConditionalFailure(err, putIdx) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
+}
+
+// PutRecord overwrites an existing record and reconciles its index entries
+// (deleting entries for old values and adding entries for new ones) in a
+// single transaction. oldRec is the record read before the update.
+func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex) error {
+	entry, err := d.recordItem(collectionID, rec)
+	if err != nil {
+		return err
+	}
+	newEntries, err := d.buildIndexEntries(collectionID, index.Generation, rec, index.Fields)
+	if err != nil {
+		return err
+	}
+	var oldEntries []indexEntry
+	if oldRec != nil {
+		oldEntries, err = d.buildIndexEntries(collectionID, index.Generation, oldRec, index.Fields)
+		if err != nil {
+			return err
+		}
+	}
+	oldByKey := indexEntriesByKey(oldEntries)
+	newByKey := indexEntriesByKey(newEntries)
+
+	guard, hasGuard := d.indexStateGuard(collectionID, index)
+	items := make([]types.TransactWriteItem, 0, 2+len(oldEntries)+len(newEntries))
+	if hasGuard {
+		items = append(items, guard)
+	}
+	items = append(items, types.TransactWriteItem{
+		Put: &types.Put{
+			TableName:           aws.String(d.table),
+			Item:                entry,
+			ConditionExpression: aws.String("attribute_exists(pk)"),
+		},
+	})
+	for key, e := range oldByKey {
+		if _, keep := newByKey[key]; keep {
+			continue
+		}
+		items = append(items, types.TransactWriteItem{
+			Delete: &types.Delete{
+				TableName: aws.String(d.table),
+				Key: map[string]types.AttributeValue{
+					"pk": sAttr(e.pk),
+					"sk": sAttr(e.sk),
+				},
+			},
+		})
+	}
+	for key, e := range newByKey {
+		if _, exists := oldByKey[key]; exists {
+			continue
+		}
+		items = append(items, types.TransactWriteItem{
+			Put: &types.Put{TableName: aws.String(d.table), Item: e.item},
+		})
+	}
+	if len(items) > maxTransactItems {
+		return fmt.Errorf("record %s update needs %d write actions, limit is %d", rec["id"], len(items), maxTransactItems)
+	}
+
+	_, err = d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	if err != nil {
+		if hasGuard && isConditionalFailure(err, 0) {
+			return ErrIndexStateChanged
+		}
+		putIdx := 0
+		if hasGuard {
+			putIdx = 1
+		}
+		if isConditionalFailure(err, putIdx) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+// DeleteRecord removes a record and its index entries atomically.
+func (d *Dynamo) DeleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex) error {
+	items := make([]types.TransactWriteItem, 0, 2)
+	if guard, ok := d.indexStateGuard(collectionID, index); ok {
+		items = append(items, guard)
+	}
+	items = append(items, types.TransactWriteItem{
+		Delete: &types.Delete{
+			TableName: aws.String(d.table),
+			Key: map[string]types.AttributeValue{
+				"pk": sAttr(recordPK(collectionID, recordID)),
+				"sk": sAttr(recordSK),
+			},
+		},
+	})
+	if oldRec != nil {
+		entries, err := d.buildIndexEntries(collectionID, index.Generation, oldRec, index.Fields)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			items = append(items, types.TransactWriteItem{
+				Delete: &types.Delete{
+					TableName: aws.String(d.table),
+					Key: map[string]types.AttributeValue{
+						"pk": sAttr(e.pk),
+						"sk": sAttr(e.sk),
+					},
+				},
+			})
+		}
+	}
+	if len(items) > maxTransactItems {
+		return fmt.Errorf("record %s delete needs %d write actions, limit is %d", recordID, len(items), maxTransactItems)
+	}
+	_, err := d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	if err != nil && index.ActiveGen != "" && isConditionalFailure(err, 0) {
+		return ErrIndexStateChanged
+	}
 	return err
 }
 
-// DeleteRecord removes a single record.
-func (d *Dynamo) DeleteRecord(ctx context.Context, collectionID, recordID string) error {
-	_, err := d.client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(d.table),
-		Key: map[string]types.AttributeValue{
-			"pk": sAttr(recordPK(collectionID, recordID)),
-			"sk": sAttr(recordSK),
-		},
-	})
-	return err
+func isConditionalFailure(err error, index int) bool {
+	var canceled *types.TransactionCanceledException
+	if !errors.As(err, &canceled) {
+		return false
+	}
+	if index >= len(canceled.CancellationReasons) {
+		return false
+	}
+	reason := canceled.CancellationReasons[index]
+	return reason.Code != nil && *reason.Code == "ConditionalCheckFailed"
 }
 
 // ListRecords returns all records of a collection ordered by the gsi1 sort key
@@ -123,76 +306,10 @@ func (d *Dynamo) ListRecords(ctx context.Context, collectionID string) ([]map[st
 	return out, nil
 }
 
-// DeleteRecords deletes every record of a collection.
+// DeleteRecords deletes every record of a collection together with its index
+// entries. It scans the base table with strong consistency so recently written
+// index entries are not missed.
 func (d *Dynamo) DeleteRecords(ctx context.Context, collectionID string) error {
-	type key struct {
-		pk string
-		sk string
-	}
-
-	var keys []key
-	var startKey map[string]types.AttributeValue
-	for {
-		res, err := d.client.Query(ctx, &dynamodb.QueryInput{
-			TableName:              aws.String(d.table),
-			IndexName:              aws.String(tableGSIName),
-			KeyConditionExpression: aws.String("#gpk = :pk"),
-			ExpressionAttributeNames: map[string]string{
-				"#gpk": "gsi1pk",
-				"#bpk": "pk",
-				"#sk":  "sk",
-			},
-			ExpressionAttributeValues: map[string]types.AttributeValue{
-				":pk": sAttr(recordsGSIPK(collectionID)),
-			},
-			ProjectionExpression: aws.String("#bpk, #sk"),
-			ExclusiveStartKey:    startKey,
-		})
-		if err != nil {
-			return err
-		}
-		for _, item := range res.Items {
-			pk, _ := fromAttr(item["pk"])
-			sk, _ := fromAttr(item["sk"])
-			keys = append(keys, key{pk: fmt.Sprint(pk), sk: fmt.Sprint(sk)})
-		}
-		if len(res.LastEvaluatedKey) == 0 {
-			break
-		}
-		startKey = res.LastEvaluatedKey
-	}
-
-	const batchSize = 25
-	for start := 0; start < len(keys); start += batchSize {
-		end := min(start+batchSize, len(keys))
-		requests := make([]types.WriteRequest, 0, end-start)
-		for _, k := range keys[start:end] {
-			requests = append(requests, types.WriteRequest{
-				DeleteRequest: &types.DeleteRequest{
-					Key: map[string]types.AttributeValue{
-						"pk": sAttr(k.pk),
-						"sk": sAttr(k.sk),
-					},
-				},
-			})
-		}
-
-		pending := map[string][]types.WriteRequest{d.table: requests}
-		for attempt := 0; len(pending[d.table]) > 0; attempt++ {
-			if attempt > 8 {
-				return fmt.Errorf("failed to delete %d records: unprocessed items remain", len(pending[d.table]))
-			}
-			res, err := d.client.BatchWriteItem(ctx, &dynamodb.BatchWriteItemInput{
-				RequestItems: pending,
-			})
-			if err != nil {
-				return err
-			}
-			pending = res.UnprocessedItems
-			if len(pending[d.table]) > 0 {
-				time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
-			}
-		}
-	}
-	return nil
+	prefixes := append([]string{recordScopePrefix(collectionID)}, indexScopePrefixes(collectionID)...)
+	return d.deleteByScanPrefixes(ctx, prefixes)
 }

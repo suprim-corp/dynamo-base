@@ -7,12 +7,14 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
 const (
 	idAlphabet    = "abcdefghijklmnopqrstuvwxyz0123456789"
 	tokenAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	idLength      = 15
+	idLength      = store.IndexGenerationLength
 )
 
 // randomString returns n cryptographically random characters from alphabet.

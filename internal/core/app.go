@@ -85,4 +85,5 @@ type ListResult struct {
 	TotalItems int              `json:"totalItems"`
 	TotalPages int              `json:"totalPages"`
 	Items      []map[string]any `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
 }

@@ -13,10 +13,27 @@ func (a *App) GetCollection(ctx context.Context, idOrName string) (map[string]an
 	return a.st.GetCollection(ctx, idOrName)
 }
 
+// PresentCollection returns the client-facing collection shape without
+// internal index build metadata.
+func PresentCollection(col map[string]any) map[string]any {
+	return presentCollection(col)
+}
+
+func presentCollection(col map[string]any) map[string]any {
+	out := cloneMap(col)
+	delete(out, "indexGen")
+	delete(out, "indexSig")
+	delete(out, "indexBuildGen")
+	return out
+}
+
 func (a *App) ListCollections(ctx context.Context, q map[string][]string) (ListResult, error) {
 	cols, err := a.st.ListCollections(ctx)
 	if err != nil {
 		return ListResult{}, err
+	}
+	for i, col := range cols {
+		cols[i] = presentCollection(col)
 	}
 
 	params, err := parsePageParams(q)
@@ -90,6 +107,9 @@ func (a *App) CreateCollection(ctx context.Context, body map[string]any) (map[st
 	col["created"] = now
 	col["updated"] = now
 	col["system"] = false
+	delete(col, "indexGen")
+	delete(col, "indexSig")
+	delete(col, "indexBuildGen")
 	if _, ok := col["indexes"]; !ok {
 		col["indexes"] = []any{}
 	}
@@ -108,6 +128,8 @@ func (a *App) CreateCollection(ctx context.Context, body map[string]any) (map[st
 	if err := validateCollection(col); err != nil {
 		return nil, err
 	}
+	col["indexGen"] = genID()
+	col["indexSig"] = indexSignature(col)
 
 	if err := a.st.CreateCollection(ctx, col); err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -115,7 +137,7 @@ func (a *App) CreateCollection(ctx context.Context, body map[string]any) (map[st
 		}
 		return nil, err
 	}
-	return col, nil
+	return presentCollection(col), nil
 }
 
 func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[string]any) (map[string]any, error) {
@@ -133,7 +155,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 
 	for k, v := range patch {
 		switch k {
-		case "id", "created", "system":
+		case "id", "created", "system", "indexGen", "indexSig", "indexBuildGen":
 			continue
 		case "type":
 			if v != nil && strVal(patch, "type") != collectionType(existing) {
@@ -168,13 +190,92 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 		return nil, err
 	}
 
+	desiredSpecs := indexedFieldSpecs(merged)
+	desiredSig := indexSignature(merged)
+	pendingBuild := strVal(existing, "indexBuildGen") != ""
+	staleIndexes := strVal(existing, "indexSig") != desiredSig
+	if staleIndexes || pendingBuild {
+		// Validate existing records against the new index encoding before
+		// changing the schema. A failed validation leaves the schema untouched.
+		if err := a.st.ValidateIndexes(ctx, collectionID(merged), desiredSpecs); err != nil {
+			return nil, indexValidationError(err)
+		}
+		ready, _, err := a.rebuildIndexes(ctx, merged, oldName, desiredSig)
+		if err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return nil, &ValidationError{Fields: map[string]string{"name": "The collection name is already in use."}}
+			}
+			return nil, indexValidationError(err)
+		}
+		return presentCollection(ready), nil
+	}
+
 	if err := a.st.PutCollection(ctx, merged, oldName); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return nil, &ValidationError{Fields: map[string]string{"name": "The collection name is already in use."}}
 		}
 		return nil, err
 	}
-	return merged, nil
+	return presentCollection(merged), nil
+}
+
+// rebuildIndexes saves col with a fresh build generation, populates that
+// generation, atomically switches the collection to it and then cleans up
+// older generations. If the build fails, the collection keeps its previous
+// active generation and a pending build marker, so queries scan and a retry
+// (schema update or reindex) rebuilds instead of trusting partial indexes.
+func (a *App) rebuildIndexes(ctx context.Context, col map[string]any, oldName, desiredSig string) (map[string]any, int, error) {
+	target := genID()
+	pending := cloneMap(col)
+	pending["indexBuildGen"] = target
+	if strVal(pending, "indexGen") == "" {
+		pending["indexGen"] = "legacy"
+	}
+	if _, ok := pending["indexSig"]; !ok {
+		pending["indexSig"] = indexSignature(pending)
+	}
+	if err := a.st.PutCollection(ctx, pending, oldName); err != nil {
+		return nil, 0, err
+	}
+	// The first write may have renamed the collection and moved its name
+	// alias, so the switch write must use the name now stored on the item.
+	currentName := collectionName(pending)
+
+	count, err := a.st.RebuildIndexes(ctx, collectionID(pending), target, indexedFieldSpecs(pending))
+	if err != nil {
+		return nil, count, err
+	}
+
+	ready := cloneMap(pending)
+	ready["indexGen"] = target
+	ready["indexSig"] = desiredSig
+	delete(ready, "indexBuildGen")
+	if err := a.st.PutCollection(ctx, ready, currentName); err != nil {
+		return nil, count, err
+	}
+	_ = a.st.DeleteIndexGenerationsExcept(ctx, collectionID(ready), target)
+	return ready, count, nil
+}
+
+// ReindexCollection rebuilds all index entries of a collection from its
+// current records and schema.
+func (a *App) ReindexCollection(ctx context.Context, idOrName string) (int, error) {
+	col, err := a.st.GetCollection(ctx, idOrName)
+	if err != nil {
+		return 0, err
+	}
+	if err := a.st.ValidateIndexes(ctx, collectionID(col), indexedFieldSpecs(col)); err != nil {
+		return 0, indexValidationError(err)
+	}
+	_, count, err := a.rebuildIndexes(ctx, col, collectionName(col), indexSignature(col))
+	return count, err
+}
+
+func indexValidationError(err error) error {
+	if errors.Is(err, store.ErrIndexValueTooLarge) || errors.Is(err, store.ErrUnsupportedIndexValue) {
+		return &ValidationError{Fields: map[string]string{"fields": "Cannot index existing records: " + err.Error()}}
+	}
+	return err
 }
 
 func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {

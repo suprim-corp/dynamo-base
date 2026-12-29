@@ -24,17 +24,26 @@ type Context struct {
 	Now    time.Time
 }
 
-// Match parses and evaluates a filter expression against the provided context.
-func Match(expr string, ctx *Context) (bool, error) {
-	if strings.TrimSpace(expr) == "" {
-		return true, nil
-	}
+// Program is a parsed filter expression that can be evaluated repeatedly.
+type Program struct {
+	groups []fexpr.ExprGroup
+}
 
+// Compile parses a filter expression once for reuse across records.
+func Compile(expr string) (*Program, error) {
+	if strings.TrimSpace(expr) == "" {
+		return &Program{}, nil
+	}
 	groups, err := fexpr.Parse(expr)
 	if err != nil {
-		return false, fmt.Errorf("invalid filter expression: %w", err)
+		return nil, fmt.Errorf("invalid filter expression: %w", err)
 	}
-	if len(groups) == 0 {
+	return &Program{groups: groups}, nil
+}
+
+// Match evaluates the compiled expression against ctx.
+func (p *Program) Match(ctx *Context) (bool, error) {
+	if p == nil || len(p.groups) == 0 {
 		return true, nil
 	}
 	if ctx == nil {
@@ -43,19 +52,22 @@ func Match(expr string, ctx *Context) (bool, error) {
 	if ctx.Now.IsZero() {
 		ctx.Now = time.Now()
 	}
+	return evalGroups(p.groups, ctx)
+}
 
-	return evalGroups(groups, ctx)
+// Match parses and evaluates a filter expression against the provided context.
+func Match(expr string, ctx *Context) (bool, error) {
+	p, err := Compile(expr)
+	if err != nil {
+		return false, err
+	}
+	return p.Match(ctx)
 }
 
 // Validate checks that expr is a parsable filter expression.
 func Validate(expr string) error {
-	if strings.TrimSpace(expr) == "" {
-		return nil
-	}
-	if _, err := fexpr.Parse(expr); err != nil {
-		return fmt.Errorf("invalid filter expression: %w", err)
-	}
-	return nil
+	_, err := Compile(expr)
+	return err
 }
 
 func evalGroups(groups []fexpr.ExprGroup, ctx *Context) (bool, error) {
