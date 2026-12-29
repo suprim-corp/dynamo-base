@@ -32,7 +32,7 @@ func (s *Server) handleCollectionView(w http.ResponseWriter, r *http.Request) {
 		s.handleError(w, r, err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, col)
+	writeJSON(w, http.StatusOK, core.PresentCollection(col))
 }
 
 func (s *Server) handleCollectionCreate(w http.ResponseWriter, r *http.Request) {

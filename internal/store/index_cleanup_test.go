@@ -57,13 +57,19 @@ func TestIndexEntriesAreCleanedUp(t *testing.T) {
 	d := newRawStore(t)
 	ctx := context.Background()
 	const cid = "cidcleanup000001"
-	fields := []string{"views", "title"}
+	index := RecordIndex{
+		Generation: "gen1",
+		Fields: []IndexField{
+			{Name: "views", Type: "number"},
+			{Name: "title", Type: "text"},
+		},
+	}
 
 	rec1 := map[string]any{"id": "rec000000000021", "created": "2026-01-01 00:00:01.000Z", "views": "1", "title": "x"}
 	rec2 := map[string]any{"id": "rec000000000022", "created": "2026-01-01 00:00:02.000Z", "views": "2", "title": "y"}
 	rec3 := map[string]any{"id": "rec000000000023", "created": "2026-01-01 00:00:03.000Z"}
 	for _, rec := range []map[string]any{rec1, rec2, rec3} {
-		if err := d.CreateRecord(ctx, cid, rec, fields); err != nil {
+		if err := d.CreateRecord(ctx, cid, rec, index); err != nil {
 			t.Fatalf("CreateRecord: %v", err)
 		}
 	}
@@ -73,14 +79,14 @@ func TestIndexEntriesAreCleanedUp(t *testing.T) {
 	}
 
 	updated := map[string]any{"id": rec1["id"], "created": rec1["created"], "views": "9", "title": "x"}
-	if err := d.PutRecord(ctx, cid, rec1, updated, fields); err != nil {
+	if err := d.PutRecord(ctx, cid, rec1, updated, index); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	if got := countIndexItems(t, d, cid); got != 10 {
 		t.Fatalf("index item count after update = %d, want 10", got)
 	}
 
-	if err := d.DeleteRecord(ctx, cid, rec2["id"].(string), rec2, fields); err != nil {
+	if err := d.DeleteRecord(ctx, cid, rec2["id"].(string), rec2, index); err != nil {
 		t.Fatalf("DeleteRecord: %v", err)
 	}
 	if got := countIndexItems(t, d, cid); got != 6 {
@@ -96,23 +102,32 @@ func TestIndexEntriesAreCleanedUp(t *testing.T) {
 
 	// Truncation then re-creation must not leave stale entries behind.
 	rec4 := map[string]any{"id": "rec000000000024", "created": "2026-01-01 00:00:04.000Z", "views": "4"}
-	if err := d.CreateRecord(ctx, cid, rec4, nil); err != nil {
+	if err := d.CreateRecord(ctx, cid, rec4, RecordIndex{}); err != nil {
 		t.Fatalf("CreateRecord(rec4): %v", err)
 	}
-	if _, err := d.RebuildIndexes(ctx, cid, []string{"views"}); err != nil {
+	if _, err := d.RebuildIndexes(ctx, cid, "gen2", []IndexField{{Name: "views", Type: "number"}}); err != nil {
 		t.Fatalf("RebuildIndexes(views): %v", err)
 	}
 	if got := countIndexItems(t, d, cid); got != 2 {
 		t.Fatalf("index item count after rebuild(views) = %d, want 2", got)
 	}
-	if _, err := d.RebuildIndexes(ctx, cid, []string{"title"}); err != nil {
+	if _, err := d.RebuildIndexes(ctx, cid, "gen3", []IndexField{{Name: "title", Type: "text"}}); err != nil {
 		t.Fatalf("RebuildIndexes(title): %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 1 {
-		t.Fatalf("index item count after rebuild(title) = %d, want 1", got)
+	if got := countIndexItems(t, d, cid); got != 3 {
+		t.Fatalf("index item count after rebuild(title) = %d, want 3 across generations", got)
 	}
-	if _, err := d.RebuildIndexes(ctx, cid, nil); err != nil {
+	if err := d.DeleteIndexGenerationsExcept(ctx, cid, "gen3"); err != nil {
+		t.Fatalf("DeleteIndexGenerationsExcept: %v", err)
+	}
+	if got := countIndexItems(t, d, cid); got != 1 {
+		t.Fatalf("index item count after cleanup = %d, want 1", got)
+	}
+	if _, err := d.RebuildIndexes(ctx, cid, "gen4", nil); err != nil {
 		t.Fatalf("RebuildIndexes(nil): %v", err)
+	}
+	if err := d.DeleteIndexGenerationsExcept(ctx, cid, "gen4"); err != nil {
+		t.Fatalf("DeleteIndexGenerationsExcept(nil): %v", err)
 	}
 	if got := countIndexItems(t, d, cid); got != 0 {
 		t.Fatalf("index item count after rebuild(nil) = %d, want 0", got)

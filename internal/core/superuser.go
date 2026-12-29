@@ -41,6 +41,8 @@ func (a *App) EnsureSuperusersCollection(ctx context.Context) (map[string]any, e
 	if err := validateCollection(col); err != nil {
 		return nil, err
 	}
+	col["indexGen"] = genID()
+	col["indexSig"] = indexSignature(col)
 
 	if err := a.st.CreateCollection(ctx, col); err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -84,7 +86,7 @@ func (a *App) UpsertSuperuser(ctx context.Context, email, password string) (map[
 		if err != nil {
 			return nil, err
 		}
-		if err := a.st.PutRecord(ctx, collectionID(col), existing, rec, indexedFields(col)); err != nil {
+		if err := a.st.PutRecord(ctx, collectionID(col), existing, rec, recordIndexState(col)); err != nil {
 			return nil, err
 		}
 		return presentRecord(col, rec, nil, true), nil
@@ -101,7 +103,7 @@ func (a *App) UpsertSuperuser(ctx context.Context, email, password string) (map[
 	if err != nil {
 		return nil, err
 	}
-	if err := a.st.CreateRecord(ctx, collectionID(col), rec, indexedFields(col)); err != nil {
+	if err := a.st.CreateRecord(ctx, collectionID(col), rec, recordIndexState(col)); err != nil {
 		return nil, err
 	}
 	return presentRecord(col, rec, nil, true), nil

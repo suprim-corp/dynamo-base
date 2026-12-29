@@ -50,19 +50,24 @@ func normalizeSort(sortExpr string) ([]filter.SortField, string, error) {
 // evaluated in memory, so the plan only narrows the candidate set.
 func buildListPlan(col map[string]any, filterExpr string, sortFields []filter.SortField, sortSpec string) listPlan {
 	plan := listPlan{
-		query:      store.RecordQuery{CollectionID: collectionID(col)},
+		query: store.RecordQuery{
+			CollectionID: collectionID(col),
+			IndexGen:     strVal(col, "indexGen"),
+		},
 		sortSpec:   sortSpec,
 		sortFields: sortFields,
 	}
 
 	infos := map[string]*indexConditions{}
 	var order []string
-	for _, f := range collectionFields(col) {
-		if !f.Indexed {
-			continue
+	if indexesReady(col) {
+		for _, f := range collectionFields(col) {
+			if !f.Indexed {
+				continue
+			}
+			infos[f.Name] = &indexConditions{def: f}
+			order = append(order, f.Name)
 		}
-		infos[f.Name] = &indexConditions{def: f}
-		order = append(order, f.Name)
 	}
 
 	for _, c := range filter.Conjuncts(filterExpr) {
@@ -82,11 +87,21 @@ func buildListPlan(col map[string]any, filterExpr string, sortFields []filter.So
 			if s, isString := v.(string); isString && s == "" {
 				continue
 			}
+			// In-memory equality compares numeric-looking strings numerically
+			// ("10" = "10.0"), which an exact index key cannot represent.
+			if isStringIndexType(ic.def.Type) && isNumericString(v) {
+				continue
+			}
 			if len(ic.eq) == 0 {
 				ic.eq = append(ic.eq, v)
 			}
 		case fexpr.SignLt, fexpr.SignLte, fexpr.SignGt, fexpr.SignGte:
 			if ic.def.Type == "bool" {
+				continue
+			}
+			// String indexes are byte-ordered while in-memory comparison orders
+			// numeric-looking strings numerically; leave ranges to memory.
+			if isStringIndexType(ic.def.Type) {
 				continue
 			}
 			v, ok := coerceIndexValue(ic.def, c.Value)
@@ -106,7 +121,7 @@ func buildListPlan(col map[string]any, filterExpr string, sortFields []filter.So
 	first := sortFields[0]
 
 	if singleSort {
-		if ic, ok := infos[first.Name]; ok {
+		if ic, ok := infos[first.Name]; ok && !isStringIndexType(ic.def.Type) {
 			plan.query.Mode = store.QueryRange
 			plan.query.Field = first.Name
 			plan.query.Ascending = !first.Desc
@@ -178,6 +193,27 @@ func buildListPlan(col map[string]any, filterExpr string, sortFields []filter.So
 	plan.query.Ascending = true
 	plan.ordered = false
 	return plan
+}
+
+func isStringIndexType(ftype string) bool {
+	switch ftype {
+	case "text", "email", "url", "editor", "select":
+		return true
+	}
+	return false
+}
+
+func isNumericString(v any) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	_, err := strconv.ParseFloat(s, 64)
+	return err == nil
 }
 
 func coerceIndexValue(def FieldDef, v any) (any, bool) {

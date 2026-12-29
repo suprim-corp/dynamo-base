@@ -73,10 +73,10 @@ func indexQueryCondition(q RecordQuery) (pk, sortCond string, names map[string]s
 		}
 		// The eq index partition is already a single value; sk ordering gives
 		// created order.
-		return eqIndexPK(q.CollectionID, q.Field, enc), "", names, values, false, nil
+		return eqIndexPK(q.CollectionID, q.IndexGen, q.Field, enc), "", names, values, false, nil
 
 	case QueryRange:
-		pk = sortIndexPrefix(q.CollectionID, q.Field)
+		pk = sortIndexPrefix(q.CollectionID, q.IndexGen, q.Field)
 		if q.EqValue != nil {
 			prefix, err := indexValuePrefix(q.EqValue)
 			if err != nil {

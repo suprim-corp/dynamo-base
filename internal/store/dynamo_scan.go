@@ -55,19 +55,47 @@ func (d *Dynamo) scanPrefixes(ctx context.Context, prefixes []string, consistent
 }
 
 func (d *Dynamo) scanRecords(ctx context.Context, collectionID string, fn func(rec map[string]any) error) (int, error) {
+	return d.scanRecordsWithRev(ctx, collectionID, func(rec map[string]any, _ string) error {
+		return fn(rec)
+	})
+}
+
+func (d *Dynamo) scanRecordsWithRev(ctx context.Context, collectionID string, fn func(rec map[string]any, rev string) error) (int, error) {
 	count := 0
 	err := d.scanPrefixes(ctx, []string{recordScopePrefix(collectionID)}, true, func(item map[string]types.AttributeValue) error {
 		rec, err := decodeData(item, "data")
 		if err != nil {
 			return err
 		}
-		if err := fn(rec); err != nil {
+		if err := fn(rec, attrString(item, "rev")); err != nil {
 			return err
 		}
 		count++
 		return nil
 	})
 	return count, err
+}
+
+func (d *Dynamo) getRecordWithRev(ctx context.Context, collectionID, recordID string) (map[string]any, string, error) {
+	out, err := d.client.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: aws.String(d.table),
+		Key: map[string]types.AttributeValue{
+			"pk": sAttr(recordPK(collectionID, recordID)),
+			"sk": sAttr(recordSK),
+		},
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if len(out.Item) == 0 {
+		return nil, "", ErrNotFound
+	}
+	rec, err := decodeData(out.Item, "data")
+	if err != nil {
+		return nil, "", err
+	}
+	return rec, attrString(out.Item, "rev"), nil
 }
 
 func (d *Dynamo) deleteByScanPrefixes(ctx context.Context, prefixes []string) error {

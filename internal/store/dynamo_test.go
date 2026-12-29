@@ -121,13 +121,13 @@ func TestCollectionLifecycle(t *testing.T) {
 	// Records are removed together with the collection.
 	rec1 := map[string]any{"id": "rec000000000001", "title": "first", "created": "2026-01-01 00:00:00.000Z"}
 	rec2 := map[string]any{"id": "rec000000000002", "title": "second", "created": "2026-01-02 00:00:00.000Z"}
-	if err := d.CreateRecord(ctx, "col000000000001", rec1, nil); err != nil {
+	if err := d.CreateRecord(ctx, "col000000000001", rec1, store.RecordIndex{}); err != nil {
 		t.Fatalf("CreateRecord 1: %v", err)
 	}
-	if err := d.CreateRecord(ctx, "col000000000001", rec2, nil); err != nil {
+	if err := d.CreateRecord(ctx, "col000000000001", rec2, store.RecordIndex{}); err != nil {
 		t.Fatalf("CreateRecord 2: %v", err)
 	}
-	if err := d.CreateRecord(ctx, "col000000000001", rec1, nil); err != store.ErrConflict {
+	if err := d.CreateRecord(ctx, "col000000000001", rec1, store.RecordIndex{}); err != store.ErrConflict {
 		t.Fatalf("duplicate record error = %v, want ErrConflict", err)
 	}
 	recs, err := d.ListRecords(ctx, "col000000000001")
@@ -167,7 +167,7 @@ func TestRecordRoundTrip(t *testing.T) {
 		"meta":      map[string]any{"tags": []any{"a", "b"}},
 		"nothing":   nil,
 	}
-	if err := d.CreateRecord(ctx, "cid1", rec, nil); err != nil {
+	if err := d.CreateRecord(ctx, "cid1", rec, store.RecordIndex{}); err != nil {
 		t.Fatalf("CreateRecord: %v", err)
 	}
 
@@ -198,7 +198,7 @@ func TestRecordRoundTrip(t *testing.T) {
 		old[k] = v
 	}
 	got["title"] = "updated"
-	if err := d.PutRecord(ctx, "cid1", old, got, nil); err != nil {
+	if err := d.PutRecord(ctx, "cid1", old, got, store.RecordIndex{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	again, err := d.GetRecord(ctx, "cid1", "rec000000000001")
@@ -209,7 +209,7 @@ func TestRecordRoundTrip(t *testing.T) {
 		t.Fatalf("update not persisted: %#v", again)
 	}
 
-	if err := d.DeleteRecord(ctx, "cid1", "rec000000000001", got, nil); err != nil {
+	if err := d.DeleteRecord(ctx, "cid1", "rec000000000001", got, store.RecordIndex{}); err != nil {
 		t.Fatalf("DeleteRecord: %v", err)
 	}
 	if _, err := d.GetRecord(ctx, "cid1", "rec000000000001"); err != store.ErrNotFound {

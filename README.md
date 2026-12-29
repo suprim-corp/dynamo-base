@@ -36,8 +36,8 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 | Collection            | `collection#<id>`                                           | `meta`                                   | `data` (collection JSON)                                                                                           |
 | Collection name alias | `collection_name#<name>`                                    | `meta`                                   | `id`                                                                                                               |
 | Record                | `record#<collectionId>#<recordId>`                          | `data`                                   | `data` (record JSON), `gsi1pk=records#<collectionId>`, `gsi1sk=<created>#<recordId>`                               |
-| Eq index entry        | `idxeq#<collectionId>#<field>#<hex(encoded value)>`         | `<created>#<recordId>`                   | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
-| Sort index entry      | `idxsort#<collectionId>#<field>`                            | `<encoded value>\0\0<recordId>`          | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
+| Eq index entry        | `idxeq#<collectionId>#<gen>#<field>#<hex(encoded value)>`   | `<created>#<recordId>`                   | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
+| Sort index entry      | `idxsort#<collectionId>#<gen>#<field>`                      | `<encoded value>\0\0<recordId>`          | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
 
 - Collection creation, rename and deletion update metadata and the name alias in
   a single `TransactWriteItems` call with condition expressions for uniqueness.
@@ -49,8 +49,14 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 - Sort index keys encode values in an order-preserving form (numbers as
   IEEE-754 bit patterns, strings with NUL escaping, missing values first) so
   DynamoDB range queries and `ScanIndexForward` match filter/sort semantics.
-- Collection truncation, deletion and index rebuilds scan the base table with
-  strong consistency and remove old index entries.
+  Record values are coerced to the declared field type before encoding, using
+  the same rules as filter literals, so legacy values and type changes map to
+  the keys queries look up.
+- Index entries live in a generation (`indexGen` on the collection, hidden
+  from API responses). Record items carry an internal `rev` token used to
+  condition index rebuild transactions.
+- Collection truncation and deletion scan the base table with strong
+  consistency and remove all index generations.
 - Listing with no usable index queries `gsi1` ordered by `created` + id.
 - `totalItems` comes from the matched records, matching PocketBase's pagination
   envelope (`page`, `perPage`, `totalItems`, `totalPages`); `skipTotal=1`
@@ -79,6 +85,14 @@ The query planner pushes down at most one index:
   sort index range, then sorts matching records in memory.
 - **No usable condition**: falls back to `gsi1` and in-memory filtering/sorting.
 
+String-typed fields (`text`, `email`, `url`, `editor`, `select`) are only
+pushed down for equality with non-numeric string literals. PocketBase compares
+numeric-looking strings numerically in memory (`"9" < "10"`), which byte-ordered
+DynamoDB keys cannot represent consistently with non-numeric strings. Ranges
+and sorts on string fields therefore run in memory, and equality with a
+numeric-looking literal (`code = "10"`) falls back to scanning. Number, bool
+and date fields push down all supported operations.
+
 All API rules and the full filter expression are still evaluated in memory
 against candidates, so pushdown only narrows the candidate set and multiple
 conditions on different fields stay correct. Filter functions and macros are
@@ -104,12 +118,23 @@ to the query's index partition (using a cursor from a different query returns
 
 ### Reindexing
 
-Changing which fields are indexed triggers a synchronous rebuild of the
-collection's index entries. Records whose values cannot be indexed (for
-example a string longer than 400 bytes) make the schema update fail before it
-is saved. `dynamo-base reindex <collection>` rebuilds entries manually from
-stored records, for example after restoring a backup or recovering from an
-interrupted rebuild:
+Changing which fields are indexed, or changing the type of an indexed field,
+triggers a rebuild into a fresh generation. Existing records are validated
+first against the new type-aware encoding; records whose values cannot be
+indexed (for example a string longer than 400 bytes or `"abc"` after a change
+to `number`) make the schema update fail before it is saved.
+
+While a rebuild runs, the collection keeps a pending build marker: queries fall
+back to scanning and record writes update the generation being built. Rebuild
+transactions are conditioned on each record's `rev`, so concurrent updates win
+or retry against the latest record. Record write transactions also condition on
+the collection's active/pending generation and retry against the refreshed
+collection when a schema change lands mid-request, so no write can add entries
+to a stale generation. On success the collection switches to the new generation
+in one write and old generations are cleaned up best-effort. If
+the rebuild fails partway, the collection remains pending (queries still scan,
+never reading partial indexes) and retrying the same schema update, or running
+`dynamo-base reindex <collection>`, starts a fresh generation and completes it:
 
 ```bash
 go run . reindex posts
@@ -173,7 +198,11 @@ These are deliberate for the first version and are the places to optimize next:
   stay under DynamoDB's 100-action limit).
 - **Synchronous schema rebuilds.** Changing indexed fields rescans the
   collection and rewrites its index entries in the request; for very large
-  collections run schema changes during maintenance.
+  collections run schema changes during maintenance. A failed rebuild leaves
+  the collection pending with queries scanning until retried.
+- **String fields do not push down ranges/sorts.** Ranges on string fields and
+  indexed sorts by string fields fall back to scanning; cursor pagination is
+  therefore unavailable for those sorts.
 - **GSI eventual consistency.** `QueryAll` listings read `gsi1` and may briefly
   miss a record after a write on real AWS (DynamoDB Local is synchronous).
   Index-partition queries (`eq`/`range`) read the base table with consistent
