@@ -47,6 +47,8 @@ type StreamRecord struct {
 	RecordID       string
 	NewRecord      map[string]any
 	OldRecord      map[string]any
+	// CreatedAt is DynamoDB's approximate event timestamp for lag metrics.
+	CreatedAt time.Time
 }
 
 // StreamARN returns the table's current stream ARN. It always asks the table

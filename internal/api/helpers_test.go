@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
-	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 type testEnv struct {
@@ -25,17 +24,6 @@ type testEnv struct {
 	blobs *blobstore.Memory
 }
 
-func randomSuffix() string {
-	n := time.Now().UnixNano()
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	out := make([]byte, 10)
-	for i := range out {
-		out[i] = alphabet[n%int64(len(alphabet))]
-		n /= int64(len(alphabet))
-	}
-	return string(out)
-}
-
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	return newEnvWithConfig(t, api.Config{})
@@ -43,20 +31,8 @@ func newEnv(t *testing.T) *testEnv {
 
 func newEnvWithConfig(t *testing.T, cfg api.Config) *testEnv {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping API integration test")
-	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    "dynamo_base_api_" + randomSuffix(),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		cancel()
-		t.Fatalf("NewDynamo: %v", err)
-	}
+	d := testdynamo.New(t, "dynamo_base_api")
 	app := core.New(d)
 	blobs := blobstore.NewMemory()
 	app.SetBlobStore(blobs)

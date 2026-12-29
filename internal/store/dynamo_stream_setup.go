@@ -71,7 +71,7 @@ func streamReadyAndTableActive(table *types.TableDescription) bool {
 }
 
 func (d *Dynamo) waitStreamDisabled(ctx context.Context) error {
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(d.waitTimeout)
 	for {
 		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: aws.String(d.table),
@@ -91,7 +91,7 @@ func (d *Dynamo) waitStreamDisabled(ctx context.Context) error {
 }
 
 func (d *Dynamo) waitStreamReady(ctx context.Context) error {
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(d.waitTimeout)
 	for {
 		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: aws.String(d.table),

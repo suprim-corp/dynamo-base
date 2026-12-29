@@ -1,0 +1,75 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DynamoDBStagingTables",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:ListTables",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchGetItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:TransactWriteItems"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/dbstg*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*",
+        "arn:aws:dynamodb:*:*:table/dbstg*/index/*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/index/*"
+      ]
+    },
+    {
+      "Sid": "DynamoDBStagingStreams",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeStream",
+        "dynamodb:GetShardIterator",
+        "dynamodb:GetRecords"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/dbstg*/stream/*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/stream/*"
+      ]
+    },
+    {
+      "Sid": "DynamoDBBackupAndPITR",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateBackup",
+        "dynamodb:DescribeBackup",
+        "dynamodb:ListBackups",
+        "dynamodb:DeleteBackup",
+        "dynamodb:RestoreTableFromBackup",
+        "dynamodb:RestoreTableToPointInTime",
+        "dynamodb:UpdateContinuousBackups",
+        "dynamodb:DescribeContinuousBackups"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/dbstg*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*",
+        "arn:aws:dynamodb:*:*:table/dbstg*/index/*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/index/*",
+        "arn:aws:dynamodb:*:*:table/dbstg*/backup/*",
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/backup/*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchStagingMetricsAndAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:GetMetricStatistics"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

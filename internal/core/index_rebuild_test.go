@@ -3,14 +3,12 @@ package core_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 type flakyRebuildStore struct {
@@ -27,18 +25,7 @@ func (s *flakyRebuildStore) RebuildIndexes(ctx context.Context, collectionID, ge
 
 func newCoreTestApp(t *testing.T) (*core.App, *flakyRebuildStore) {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
-	d, err := store.NewDynamo(context.Background(), store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatalf("NewDynamo: %v", err)
-	}
+	d := testdynamo.New(t, "dynamo_base_core")
 	wrapped := &flakyRebuildStore{Store: d}
 	return core.New(wrapped), wrapped
 }

@@ -36,6 +36,8 @@ Environment:
   DYNAMO_BASE_STREAM_INSTANCE_ID  checkpoint scope for multi-instance realtime (default "default")
   DYNAMO_BASE_FILES_BUCKET        private S3 bucket for record files (file storage disabled when empty)
   DYNAMO_BASE_FILES_ENDPOINT      custom S3 endpoint (e.g. MinIO or LocalStack)
+  DYNAMO_BASE_METRICS_NAMESPACE   CloudWatch EMF namespace for realtime metrics (empty disables metrics)
+  DYNAMO_BASE_WAIT_TIMEOUT_SECONDS table/stream transition wait timeout (default 300)
 `
 
 func main() {
@@ -65,17 +67,7 @@ func run(args []string) error {
 }
 
 func loadStore(ctx context.Context) (*store.Dynamo, error) {
-	cfg := store.DynamoConfig{
-		Table:           os.Getenv("DYNAMO_BASE_TABLE"),
-		Region:          os.Getenv("AWS_REGION"),
-		Endpoint:        os.Getenv("DYNAMO_BASE_ENDPOINT"),
-		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
-		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
-	}
-	if cfg.Endpoint == "" {
-		cfg.Endpoint = os.Getenv("DYNAMO_ENDPOINT")
-	}
-	return store.NewDynamo(ctx, cfg)
+	return store.NewDynamo(ctx, store.ConfigFromEnv(os.Getenv("DYNAMO_BASE_TABLE")))
 }
 
 func runServe(args []string) error {
@@ -113,8 +105,11 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
-	consumer, err := realtime.NewConsumer(ctx, st, app.PublishRecordChange,
-		realtime.WithInstanceID(os.Getenv("DYNAMO_BASE_STREAM_INSTANCE_ID")))
+	consumerOpts := []realtime.Option{realtime.WithInstanceID(os.Getenv("DYNAMO_BASE_STREAM_INSTANCE_ID"))}
+	if namespace := os.Getenv("DYNAMO_BASE_METRICS_NAMESPACE"); namespace != "" {
+		consumerOpts = append(consumerOpts, realtime.WithMetricsNamespace(namespace))
+	}
+	consumer, err := realtime.NewConsumer(ctx, st, app.PublishRecordChange, consumerOpts...)
 	if err != nil {
 		return fmt.Errorf("initialize realtime consumer: %w", err)
 	}

@@ -434,6 +434,8 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_ENDPOINT`                        | -             | custom endpoint, e.g. DynamoDB Local                                                  |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | SDK chain     | credentials; with a custom endpoint and no env keys, local dummy credentials are used |
 | `DYNAMO_BASE_STREAM_INSTANCE_ID`              | `default`     | checkpoint scope for the realtime stream consumer; unique and stable per API instance |
+| `DYNAMO_BASE_WAIT_TIMEOUT_SECONDS`            | `300`         | table creation and stream transition wait timeout                                     |
+| `DYNAMO_BASE_METRICS_NAMESPACE`               | empty         | CloudWatch EMF namespace for realtime metrics; empty disables metrics                  |
 | `DYNAMO_BASE_CORS_ORIGINS`                    | empty         | comma-separated allowed browser origins; same-origin is always allowed; `*` only without credentials |
 | `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS`          | `false`       | send `Access-Control-Allow-Credentials`; cannot be combined with `*`                                   |
 | `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum JSON request body size in bytes; larger requests get `413`                                      |
@@ -495,6 +497,22 @@ DYNAMO_BASE_ENDPOINT=http://localhost:8001 go test ./... -count=1
 
 The integration tests are skipped when `DYNAMO_BASE_ENDPOINT` is unset. Each
 test run uses a unique table name.
+
+AWS staging verification uses explicit staging mode with the SDK credential
+chain and long table/stream timeouts:
+
+```bash
+AWS_REGION=us-east-1 DYNAMO_BASE_AWS_STAGING=1 \
+  DYNAMO_BASE_TEST_TABLE_PREFIX=dbstg_localrun \
+  DYNAMO_BASE_WAIT_TIMEOUT_SECONDS=300 \
+  go test ./... -count=1 -timeout 30m
+```
+
+`scripts/aws-staging.sh` runs the full suite, a staging service workload with
+latency and CloudWatch capacity measurements, alarms, and a backup/restore
+drill; see [`docs/staging.md`](docs/staging.md) and the least-privilege
+policies in [`docs/staging-iam-runtime-policy.json`](docs/staging-iam-runtime-policy.json)
+and [`docs/staging-iam-policy.json`](docs/staging-iam-policy.json).
 
 Realtime integration tests use DynamoDB Streams from DynamoDB Local and cover
 SSE connect/subscribe, lifecycle events, rule filtering, validation and

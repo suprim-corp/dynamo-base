@@ -3,43 +3,15 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 func newTestStore(t *testing.T) *store.Dynamo {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
-	table := "dynamo_base_test_" + randomSuffix()
-	d, err := store.NewDynamo(context.Background(), store.DynamoConfig{
-		Table:    table,
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatalf("NewDynamo: %v", err)
-	}
-	t.Cleanup(func() {
-		// Table is left in place; unique per run and harmless in DynamoDB Local.
-	})
-	return d
-}
-
-func randomSuffix() string {
-	n := time.Now().UnixNano()
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	out := make([]byte, 10)
-	for i := range out {
-		out[i] = alphabet[n%int64(len(alphabet))]
-		n /= int64(len(alphabet))
-	}
-	return string(out)
+	return testdynamo.New(t, "dynamo_base_test")
 }
 
 func TestCollectionLifecycle(t *testing.T) {
