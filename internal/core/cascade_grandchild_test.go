@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +127,37 @@ func TestCascadeValidationSparesDescendantsOfDetachedParent(t *testing.T) {
 			return
 		}
 		detached := map[string]any{"id": old["id"], "created": old["created"], "title": "Detached Book"}
+		if err := env.dynamo.PutRecord(ctx, env.books, old, detached, store.RecordIndex{}); err != nil {
+			t.Errorf("detach book: %v", err)
+		}
+	})
+	if err := env.app.TruncateCollection(ctx, "c_authors"); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	books, err := env.dynamo.ListRecordsConsistent(ctx, env.books)
+	if err != nil || len(books) != 1 {
+		t.Fatalf("books after truncate = %d, %v; want 1", len(books), err)
+	}
+	chapters, err := env.dynamo.ListRecordsConsistent(ctx, env.chapters)
+	if err != nil || len(chapters) != 1 {
+		t.Fatalf("chapters after truncate = %d, %v; want 1", len(chapters), err)
+	}
+}
+
+func TestCascadeRechecksParentDuringDescendantDelete(t *testing.T) {
+	env := newCascadeChainEnv(t)
+	ctx := context.Background()
+	var fired atomic.Bool
+	env.store.setGetHook(func(cid, recordID string) {
+		if cid != env.chapters || recordID != env.chapterID || !fired.CompareAndSwap(false, true) {
+			return
+		}
+		old, err := env.dynamo.GetRecord(ctx, env.books, env.bookID)
+		if err != nil {
+			t.Errorf("get book: %v", err)
+			return
+		}
+		detached := map[string]any{"id": old["id"], "created": old["created"], "title": "Detached"}
 		if err := env.dynamo.PutRecord(ctx, env.books, old, detached, store.RecordIndex{}); err != nil {
 			t.Errorf("detach book: %v", err)
 		}

@@ -56,7 +56,7 @@ func (a *App) deleteStoredRecord(ctx context.Context, col *map[string]any, id st
 	return a.deleteStoredRecordChecked(ctx, col, id, nil)
 }
 
-func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any, id string, check func(map[string]any) bool) (map[string]any, error) {
+func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any, id string, check func(map[string]any) (bool, error)) (map[string]any, error) {
 	cid := collectionID(*col)
 	for attempt := 0; ; attempt++ {
 		rec, rev, err := a.st.GetRecordWithRev(ctx, cid, id)
@@ -66,8 +66,14 @@ func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any
 		if err != nil {
 			return nil, err
 		}
-		if check != nil && !check(rec) {
-			return nil, nil
+		if check != nil {
+			ok, err := check(rec)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, nil
+			}
 		}
 		err = a.st.DeleteRecordIfRev(ctx, cid, id, rec, recordIndexState(*col), rev)
 		switch {

@@ -42,7 +42,47 @@ func (a *App) validateCascadePlan(ctx context.Context, cols []map[string]any, le
 	return valid, nil
 }
 
+func (a *App) validatePlannedChain(ctx context.Context, cols []map[string]any, plannedByKey map[string]plannedCascadeRecord, planned plannedCascadeRecord, rec map[string]any) (bool, error) {
+	parentCol := cols[planned.parentColIdx]
+	fields := cascadeFieldsFor(cols[planned.colIdx], parentCol)
+	matched := cascadeMatchedParentIDs(rec, fields, planned.parentIDs)
+	if len(matched) == 0 {
+		return false, nil
+	}
+	if planned.depth == 1 {
+		return true, nil
+	}
+	for parentID := range matched {
+		parentKey := collectionID(parentCol) + "#" + parentID
+		parentPlan, ok := plannedByKey[parentKey]
+		if !ok {
+			continue
+		}
+		parentRec, err := a.st.GetRecord(ctx, collectionID(cols[parentPlan.colIdx]), parentID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		ok, err = a.validatePlannedChain(ctx, cols, plannedByKey, parentPlan, parentRec)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (a *App) executeValidCascadePlan(ctx context.Context, cols []map[string]any, levels map[int][]plannedCascadeRecord, valid map[string]bool, maxDepth int, deletedByCol map[string]map[string]bool) (int, error) {
+	plannedByKey := map[string]plannedCascadeRecord{}
+	for depth := 1; depth <= maxDepth; depth++ {
+		for _, planned := range levels[depth] {
+			plannedByKey[collectionID(cols[planned.colIdx])+"#"+planned.id] = planned
+		}
+	}
 	deletedCount := 0
 	for depth := maxDepth; depth >= 1; depth-- {
 		for _, planned := range levels[depth] {
@@ -50,11 +90,9 @@ func (a *App) executeValidCascadePlan(ctx context.Context, cols []map[string]any
 			if !valid[key] {
 				continue
 			}
-			parentCol := cols[planned.parentColIdx]
-			fields := cascadeFieldsFor(cols[planned.colIdx], parentCol)
-			parentIDs := planned.parentIDs
-			check := func(rec map[string]any) bool {
-				return cascadeMatchesAny(rec, fields, parentIDs)
+			p := planned
+			check := func(rec map[string]any) (bool, error) {
+				return a.validatePlannedChain(ctx, cols, plannedByKey, p, rec)
 			}
 			deleted, err := a.deleteStoredRecordChecked(ctx, &cols[planned.colIdx], planned.id, check)
 			if err != nil {

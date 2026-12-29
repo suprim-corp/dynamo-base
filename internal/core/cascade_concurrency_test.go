@@ -14,8 +14,29 @@ import (
 
 type cascadeHookStore struct {
 	store.Store
-	mu    sync.Mutex
-	hooks map[string]func()
+	mu      sync.Mutex
+	hooks   map[string]func()
+	getHook func(collectionID, recordID string)
+}
+
+func (s *cascadeHookStore) GetRecord(ctx context.Context, collectionID, recordID string) (map[string]any, error) {
+	rec, err := s.Store.GetRecord(ctx, collectionID, recordID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	hook := s.getHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook(collectionID, recordID)
+	}
+	return rec, nil
+}
+
+func (s *cascadeHookStore) setGetHook(fn func(collectionID, recordID string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.getHook = fn
 }
 
 func (s *cascadeHookStore) ListRecordsConsistent(ctx context.Context, collectionID string) ([]map[string]any, error) {
