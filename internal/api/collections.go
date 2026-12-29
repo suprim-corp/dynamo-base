@@ -41,7 +41,7 @@ func (s *Server) handleCollectionCreate(w http.ResponseWriter, r *http.Request) 
 	}
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "An error occurred while loading the submitted data.", nil)
+		writeDecodeError(w, err, "An error occurred while loading the submitted data.")
 		return
 	}
 	col, err := s.app.CreateCollection(r.Context(), body)
@@ -58,7 +58,7 @@ func (s *Server) handleCollectionUpdate(w http.ResponseWriter, r *http.Request) 
 	}
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "An error occurred while loading the submitted data.", nil)
+		writeDecodeError(w, err, "An error occurred while loading the submitted data.")
 		return
 	}
 	col, err := s.app.UpdateCollection(r.Context(), r.PathValue("collection"), body)

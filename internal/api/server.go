@@ -14,19 +14,35 @@ import (
 
 // Server is the HTTP handler for the service.
 type Server struct {
-	app *core.App
-	mux *http.ServeMux
+	app     *core.App
+	mux     *http.ServeMux
+	cfg     Config
+	handler http.Handler
 }
 
-// New constructs a Server with all routes registered.
+// New constructs a Server with default configuration.
 func New(app *core.App) *Server {
-	s := &Server{app: app, mux: http.NewServeMux()}
-	s.routes()
+	s, err := NewWithConfig(app, Config{})
+	if err != nil {
+		panic(err)
+	}
 	return s
 }
 
+// NewWithConfig constructs a Server with validated CORS and body-limit config.
+func NewWithConfig(app *core.App, cfg Config) (*Server, error) {
+	normalized, err := NormalizeConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{app: app, mux: http.NewServeMux(), cfg: normalized}
+	s.routes()
+	s.handler = securityHeadersMiddleware(corsMiddleware(normalized, bodyLimitMiddleware(normalized, s.mux)))
+	return s, nil
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
 func (s *Server) routes() {
@@ -60,6 +76,9 @@ type apiError struct {
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
@@ -113,12 +132,19 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 }
 
 func decodeBody(r *http.Request) (map[string]any, error) {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	var body map[string]any
 	if err := dec.Decode(&body); err != nil {
 		if errors.Is(err, io.EOF) {
 			return map[string]any{}, nil
+		}
+		return nil, err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, errors.New("request body must contain a single JSON object")
 		}
 		return nil, err
 	}
@@ -170,4 +196,13 @@ func (s *Server) loadCollection(w http.ResponseWriter, r *http.Request) (map[str
 		return nil, false
 	}
 	return col, true
+}
+
+func writeDecodeError(w http.ResponseWriter, err error, badRequestMessage string) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
+		return
+	}
+	writeError(w, http.StatusBadRequest, badRequestMessage, nil)
 }

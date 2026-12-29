@@ -252,6 +252,36 @@ request on the same client id.
    server, hidden fields require a superuser, and the auth `email` is gated by
    `emailVisibility` unless the caller owns the record.
 
+## HTTP security and CORS
+
+The HTTP server applies a small middleware chain to every request:
+
+- **CORS**: same-origin requests (matching scheme, host and port) are always
+  allowed. Additional browser origins must be listed in `DYNAMO_BASE_CORS_ORIGINS` (comma-separated exact
+  `scheme://host[:port]` values). Requests with an `Origin` not on the list (or
+  not same-origin) receive `403`. Preflight `OPTIONS` requests return `204` for
+  the allowed methods `GET`, `HEAD`, `POST`, `PATCH`, `DELETE`, `OPTIONS` and
+  allowed headers `Accept`, `Authorization`, `Cache-Control`, `Content-Type`,
+  `Pragma`, `Range`, `X-Requested-With`; preflight cache is 600 seconds. SSE
+  responses include the same CORS headers. `*` allows any origin only when
+  `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS` is false; credentials mode echoes the
+  exact allowed origin and sends `Access-Control-Allow-Credentials: true`. Behind
+  a TLS-terminating proxy, add the public `https://...` origin to the allowlist
+  because the internal request is seen as HTTP.
+- **Security headers**: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()`,
+  `Cross-Origin-Opener-Policy: same-origin-allow-popups` and an API CSP
+  `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
+  `Strict-Transport-Security` is sent when the request arrives over TLS. JSON
+  responses default to `Cache-Control: no-store`.
+- **Request body limit**: bodies are limited to `DYNAMO_BASE_MAX_BODY_BYTES`
+  (default 4 MiB). Declared or streamed overflow returns PocketBase-shaped JSON
+  with status `413` before the handler processes the request.
+- **Server limits**: the HTTP server uses a 10 second read-header timeout, a
+  2 minute idle timeout and a 64 KiB maximum header size. SSE connections clear
+  the write deadline and close after 5 minutes idle or 30 minutes total.
+
 ## Implemented API
 
 | Method           | Path                                               | Notes                                                         |
@@ -345,6 +375,9 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_ENDPOINT`                        | -             | custom endpoint, e.g. DynamoDB Local                                                  |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | SDK chain     | credentials; with a custom endpoint and no env keys, local dummy credentials are used |
 | `DYNAMO_BASE_STREAM_INSTANCE_ID`              | `default`     | checkpoint scope for the realtime stream consumer; unique and stable per API instance |
+| `DYNAMO_BASE_CORS_ORIGINS`                    | empty         | comma-separated allowed browser origins; same-origin is always allowed; `*` only without credentials |
+| `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS`          | `false`       | send `Access-Control-Allow-Credentials`; cannot be combined with `*`                                   |
+| `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum request body size in bytes; larger requests get `413`                                           |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
 Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
@@ -407,9 +440,11 @@ checkpoint resume. `TestPocketBaseSDK` drives the API through the official
 PocketBase JS SDK (`tests/sdk/run.mjs`): health, superuser auth, collections,
 record CRUD, `pb.filter`, pagination, `fields` projection, API rules, auth
 sign-up, login, refresh, `emailVisibility`, token-based owner access, declared
- indexes, index reconciliation on updates/deletes, cursor pagination and
+indexes, index reconciliation on updates/deletes, cursor pagination and
 realtime subscriptions, relation validation, expand, join filters, set
-modifiers and cascade deletes. It needs the SDK
+modifiers and cascade deletes. Middleware tests cover CORS allowlist and
+preflight, security headers, body limits, auth-header requests and SSE CORS.
+`TestPocketBaseSDK` needs the SDK
 installed and `bun` or `node` on PATH, and is skipped otherwise:
 
 ```bash

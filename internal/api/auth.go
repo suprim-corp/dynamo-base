@@ -22,7 +22,7 @@ func (s *Server) handleAuthWithPassword(w http.ResponseWriter, r *http.Request) 
 	}
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "An error occurred while loading the submitted data.", nil)
+		writeDecodeError(w, err, "An error occurred while loading the submitted data.")
 		return
 	}
 

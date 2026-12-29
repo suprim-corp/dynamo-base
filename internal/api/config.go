@@ -1,0 +1,109 @@
+package api
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+// DefaultMaxBodyBytes is the default maximum request body size (4 MiB).
+const DefaultMaxBodyBytes int64 = 4 << 20
+
+// Config controls CORS, request body limits and HTTP defaults.
+type Config struct {
+	// AllowedOrigins lists cross-origin origins allowed to call the API.
+	// An entry of "*" allows any origin when AllowCredentials is false.
+	AllowedOrigins []string
+	// AllowCredentials sends Access-Control-Allow-Credentials for exact
+	// origin allowlist entries. It cannot be combined with "*".
+	AllowCredentials bool
+	// MaxBodyBytes limits request body reads. Zero uses DefaultMaxBodyBytes.
+	MaxBodyBytes int64
+}
+
+// NormalizeConfig validates and normalizes API configuration.
+func NormalizeConfig(cfg Config) (Config, error) {
+	if cfg.MaxBodyBytes == 0 {
+		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.MaxBodyBytes < 0 {
+		return Config{}, fmt.Errorf("max body bytes must be positive")
+	}
+	origins := make([]string, 0, len(cfg.AllowedOrigins))
+	seen := map[string]bool{}
+	for _, raw := range cfg.AllowedOrigins {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		origin := raw
+		if origin == "*" {
+			if cfg.AllowCredentials {
+				return Config{}, fmt.Errorf("wildcard CORS origin cannot be combined with credentials")
+			}
+			if !seen[origin] {
+				seen[origin] = true
+				origins = append(origins, origin)
+			}
+			continue
+		}
+		normalized, err := normalizeOrigin(origin)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid CORS origin %q: %w", raw, err)
+		}
+		if !seen[normalized] {
+			seen[normalized] = true
+			origins = append(origins, normalized)
+		}
+	}
+	cfg.AllowedOrigins = origins
+	return cfg, nil
+}
+
+func normalizeOrigin(raw string) (string, error) {
+	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "/"))
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("scheme must be http or https")
+	}
+	if u.Host == "" || strings.HasSuffix(u.Host, ":") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("origin must be scheme://host[:port]")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", fmt.Errorf("origin must include a host")
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host, nil
+}
+
+func (cfg Config) originAllowed(origin string) bool {
+	for _, allowed := range cfg.AllowedOrigins {
+		if allowed == "*" || allowed == origin {
+			return true
+		}
+	}
+	return false
+}
+
+func (cfg Config) hasWildcard() bool {
+	for _, allowed := range cfg.AllowedOrigins {
+		if allowed == "*" {
+			return true
+		}
+	}
+	return false
+}
