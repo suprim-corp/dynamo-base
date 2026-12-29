@@ -10,6 +10,10 @@ import (
 // buildRecord applies body values to a fresh (creating) or existing record,
 // validating schema fields and hashing passwords.
 func buildRecord(col map[string]any, existing, body map[string]any, creating bool) (map[string]any, error) {
+	return buildRecordWithFiles(col, existing, body, creating, nil)
+}
+
+func buildRecordWithFiles(col map[string]any, existing, body map[string]any, creating bool, fileValues map[string]any) (map[string]any, error) {
 	if body == nil {
 		body = map[string]any{}
 	}
@@ -217,6 +221,10 @@ func buildRecord(col map[string]any, existing, body map[string]any, creating boo
 		default:
 			rec[key] = raw
 		}
+	}
+
+	for name, value := range fileValues {
+		rec[name] = value
 	}
 
 	now := nowString()

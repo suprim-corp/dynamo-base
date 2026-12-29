@@ -197,6 +197,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 	}
 
 	oldAuthSecret := authTokenSecret(existing)
+	removedFiles := removedFileFieldNames(existing, merged)
 	desiredSpecs := indexedFieldSpecs(merged)
 	desiredSig := indexSignature(merged)
 	pendingBuild := strVal(existing, "indexBuildGen") != ""
@@ -217,6 +218,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 		if collectionIsAuth(ready) && authTokenSecret(ready) != oldAuthSecret {
 			a.realtime.resetAuthForCollection(collectionID(ready))
 		}
+		a.cleanupRemovedFileFields(ctx, collectionID(ready), removedFiles)
 		return presentCollection(ready), nil
 	}
 
@@ -229,6 +231,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 	if collectionIsAuth(merged) && authTokenSecret(merged) != oldAuthSecret {
 		a.realtime.resetAuthForCollection(collectionID(merged))
 	}
+	a.cleanupRemovedFileFields(ctx, collectionID(merged), removedFiles)
 	return presentCollection(merged), nil
 }
 
@@ -315,10 +318,29 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 			"collection": "Collection is referenced by a relation field in " + collectionName(refs[0]) + ".",
 		}}
 	}
-	if err := a.st.DeleteCollection(ctx, collectionID(col), collectionName(col)); err != nil {
+	cid := collectionID(col)
+	if a.blobs != nil {
+		records, err := a.st.ListRecordsConsistent(ctx, cid)
+		if err != nil {
+			return err
+		}
+		for _, rec := range records {
+			deleted, err := a.deleteStoredRecord(ctx, &col, strVal(rec, "id"))
+			if err != nil {
+				return err
+			}
+			if deleted != nil {
+				a.deleteRecordFiles(ctx, col, deleted)
+			}
+		}
+	}
+	if err := a.st.DeleteCollection(ctx, cid, collectionName(col)); err != nil {
 		return err
 	}
-	a.realtime.resetAuthForCollection(collectionID(col))
+	if a.blobs != nil {
+		_ = a.blobs.DeletePrefix(ctx, collectionFilesPrefix(cid))
+	}
+	a.realtime.resetAuthForCollection(cid)
 	return nil
 }
 
@@ -327,25 +349,21 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err != nil {
 		return err
 	}
-	records, err := a.st.ListRecords(ctx, collectionID(col))
+	records, err := a.st.ListRecordsConsistent(ctx, collectionID(col))
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(records))
+	ids := map[string]bool{}
 	for _, rec := range records {
-		ids = append(ids, strVal(rec, "id"))
+		if id := strVal(rec, "id"); id != "" {
+			ids[id] = true
+		}
 	}
-	if err := a.st.DeleteRecords(ctx, collectionID(col)); err != nil {
+	if err := a.executeCascade(ctx, col, ids); err != nil {
 		return err
 	}
 	if collectionIsAuth(col) {
 		a.realtime.resetAuthForCollection(collectionID(col))
-	}
-	visited := map[string]bool{}
-	for _, id := range ids {
-		if err := a.cascadeRelationDeletes(ctx, col, id, visited); err != nil {
-			return err
-		}
 	}
 	return nil
 }

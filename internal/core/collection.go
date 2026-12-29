@@ -48,6 +48,10 @@ type FieldDef struct {
 	MinSelect     int
 	CascadeDelete bool
 	DisplayFields []string
+	MaxSize       int64
+	MimeTypes     []string
+	Protected     bool
+	Thumbs        []string
 }
 
 func collectionID(col map[string]any) string   { return strVal(col, "id") }
@@ -169,7 +173,16 @@ func fieldDefFromMap(m map[string]any) FieldDef {
 		MinSelect:     int(intVal(m, "minSelect", 0)),
 		CascadeDelete: boolVal(m, "cascadeDelete"),
 		DisplayFields: stringListVal(m["displayFields"]),
+		MaxSize:       intVal(m, "maxSize", 0),
+		MimeTypes:     stringListVal(m["mimeTypes"]),
+		Protected:     boolVal(m, "protected"),
+		Thumbs:        stringListVal(m["thumbs"]),
 	}
+}
+
+// SchemaFields returns the collection field definitions.
+func SchemaFields(col map[string]any) []FieldDef {
+	return collectionFields(col)
 }
 
 func stringListVal(v any) []string {

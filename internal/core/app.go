@@ -5,6 +5,7 @@ package core
 import (
 	"errors"
 
+	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
@@ -16,10 +17,11 @@ const (
 )
 
 var (
-	ErrNotFound  = store.ErrNotFound
-	ErrConflict  = store.ErrConflict
-	ErrForbidden = errors.New("forbidden")
-	ErrAuth      = errors.New("failed to authenticate")
+	ErrNotFound       = store.ErrNotFound
+	ErrConflict       = store.ErrConflict
+	ErrRecordModified = store.ErrRecordModified
+	ErrForbidden      = errors.New("forbidden")
+	ErrAuth           = errors.New("failed to authenticate")
 )
 
 // ForbiddenError is a forbidden access with a custom user-facing message.
@@ -71,12 +73,23 @@ func (a *Actor) AuthMap() map[string]any {
 // App is the service layer shared by HTTP handlers and the CLI.
 type App struct {
 	st       store.Store
+	blobs    blobstore.Store
 	realtime *RealtimeBroker
 }
 
 // New creates an App backed by the provided store.
 func New(st store.Store) *App {
 	return &App{st: st, realtime: newRealtimeBroker()}
+}
+
+// SetBlobStore configures the store used for record file binaries.
+func (a *App) SetBlobStore(blobs blobstore.Store) {
+	a.blobs = blobs
+}
+
+// BlobStore returns the configured file blob store (nil when disabled).
+func (a *App) BlobStore() blobstore.Store {
+	return a.blobs
 }
 
 // Realtime returns the in-process realtime subscription broker.

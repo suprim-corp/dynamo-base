@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 )
@@ -49,31 +50,56 @@ func bodyLimitMiddleware(cfg Config, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.ContentLength > cfg.MaxBodyBytes {
+		limit := cfg.MaxBodyBytes
+		multipartUpload := isRecordUploadRequest(r)
+		if multipartUpload {
+			limit = cfg.MaxUploadBodyBytes
+		}
+		if r.ContentLength > limit {
 			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
 			return
 		}
 		if r.ContentLength < 0 {
-			limit := cfg.MaxBodyBytes
-			if limit < 1<<62 {
-				limit++
+			if multipartUpload {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+				next.ServeHTTP(w, r)
+				return
 			}
-			data, err := io.ReadAll(io.LimitReader(r.Body, limit))
+			readLimit := limit
+			if readLimit < 1<<62 {
+				readLimit++
+			}
+			data, err := io.ReadAll(io.LimitReader(r.Body, readLimit))
 			_ = r.Body.Close()
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "Failed to read request body.", nil)
 				return
 			}
-			if int64(len(data)) > cfg.MaxBodyBytes {
+			if int64(len(data)) > limit {
 				writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(data))
 		} else {
-			r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isRecordUploadRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost && r.Method != http.MethodPatch {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "multipart/form-data") {
+		return false
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 4 || parts[0] != "api" || parts[1] != "collections" || parts[3] != "records" {
+		return false
+	}
+	return len(parts) == 4 || len(parts) == 5
 }
 
 func corsMiddleware(cfg Config, next http.Handler) http.Handler {

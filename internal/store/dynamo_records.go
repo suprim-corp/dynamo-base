@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -64,6 +65,11 @@ func (d *Dynamo) GetRecord(ctx context.Context, collectionID, recordID string) (
 		return nil, ErrNotFound
 	}
 	return decodeData(out.Item, "data")
+}
+
+// GetRecordWithRev fetches a record with its optimistic concurrency revision.
+func (d *Dynamo) GetRecordWithRev(ctx context.Context, collectionID, recordID string) (map[string]any, string, error) {
+	return d.getRecordWithRev(ctx, collectionID, recordID)
 }
 
 // GetRecords fetches records by id in batch chunks, strongly consistent and
@@ -156,6 +162,19 @@ func (d *Dynamo) CreateRecord(ctx context.Context, collectionID string, rec map[
 // (deleting entries for old values and adding entries for new ones) in a
 // single transaction. oldRec is the record read before the update.
 func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex) error {
+	return d.putRecord(ctx, collectionID, oldRec, rec, index, "")
+}
+
+// PutRecordIfRev overwrites a record only when its stored rev still matches
+// expectedRev, preventing stale snapshots from resurrecting replaced values.
+func (d *Dynamo) PutRecordIfRev(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex, expectedRev string) error {
+	if expectedRev == "" {
+		return d.putRecord(ctx, collectionID, oldRec, rec, index, "")
+	}
+	return d.putRecord(ctx, collectionID, oldRec, rec, index, expectedRev)
+}
+
+func (d *Dynamo) putRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex, expectedRev string) error {
 	entry, err := d.recordItem(collectionID, rec)
 	if err != nil {
 		return err
@@ -179,13 +198,17 @@ func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec
 	if hasGuard {
 		items = append(items, guard)
 	}
-	items = append(items, types.TransactWriteItem{
-		Put: &types.Put{
-			TableName:           aws.String(d.table),
-			Item:                entry,
-			ConditionExpression: aws.String("attribute_exists(pk)"),
-		},
-	})
+	put := &types.Put{
+		TableName:           aws.String(d.table),
+		Item:                entry,
+		ConditionExpression: aws.String("attribute_exists(pk)"),
+	}
+	if expectedRev != "" {
+		put.ConditionExpression = aws.String("attribute_exists(pk) AND #rev = :rev")
+		put.ExpressionAttributeNames = map[string]string{"#rev": "rev"}
+		put.ExpressionAttributeValues = map[string]types.AttributeValue{":rev": sAttr(expectedRev)}
+	}
+	items = append(items, types.TransactWriteItem{Put: put})
 	for key, e := range oldByKey {
 		if _, keep := newByKey[key]; keep {
 			continue
@@ -222,6 +245,9 @@ func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec
 			putIdx = 1
 		}
 		if isConditionalFailure(err, putIdx) {
+			if expectedRev != "" {
+				return ErrRecordModified
+			}
 			return ErrNotFound
 		}
 		return err
@@ -231,19 +257,38 @@ func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec
 
 // DeleteRecord removes a record and its index entries atomically.
 func (d *Dynamo) DeleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex) error {
+	return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, "")
+}
+
+// DeleteRecordIfRev removes a record only when its stored rev still matches
+// expectedRev.
+func (d *Dynamo) DeleteRecordIfRev(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex, expectedRev string) error {
+	if expectedRev == "" {
+		return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, "")
+	}
+	return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, expectedRev)
+}
+
+func (d *Dynamo) deleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex, expectedRev string) error {
 	items := make([]types.TransactWriteItem, 0, 2)
+	hasGuard := false
 	if guard, ok := d.indexStateGuard(collectionID, index); ok {
 		items = append(items, guard)
+		hasGuard = true
 	}
-	items = append(items, types.TransactWriteItem{
-		Delete: &types.Delete{
-			TableName: aws.String(d.table),
-			Key: map[string]types.AttributeValue{
-				"pk": sAttr(recordPK(collectionID, recordID)),
-				"sk": sAttr(recordSK),
-			},
+	del := &types.Delete{
+		TableName: aws.String(d.table),
+		Key: map[string]types.AttributeValue{
+			"pk": sAttr(recordPK(collectionID, recordID)),
+			"sk": sAttr(recordSK),
 		},
-	})
+	}
+	if expectedRev != "" {
+		del.ConditionExpression = aws.String("attribute_exists(pk) AND #rev = :rev")
+		del.ExpressionAttributeNames = map[string]string{"#rev": "rev"}
+		del.ExpressionAttributeValues = map[string]types.AttributeValue{":rev": sAttr(expectedRev)}
+	}
+	items = append(items, types.TransactWriteItem{Delete: del})
 	if oldRec != nil {
 		entries, err := d.buildIndexEntries(collectionID, index.Generation, oldRec, index.Fields)
 		if err != nil {
@@ -265,8 +310,17 @@ func (d *Dynamo) DeleteRecord(ctx context.Context, collectionID, recordID string
 		return fmt.Errorf("record %s delete needs %d write actions, limit is %d", recordID, len(items), maxTransactItems)
 	}
 	_, err := d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if err != nil && index.ActiveGen != "" && isConditionalFailure(err, 0) {
-		return ErrIndexStateChanged
+	if err != nil {
+		if hasGuard && isConditionalFailure(err, 0) {
+			return ErrIndexStateChanged
+		}
+		delIdx := 0
+		if hasGuard {
+			delIdx = 1
+		}
+		if expectedRev != "" && isConditionalFailure(err, delIdx) {
+			return ErrRecordModified
+		}
 	}
 	return err
 }
@@ -318,6 +372,27 @@ func (d *Dynamo) ListRecords(ctx context.Context, collectionID string) ([]map[st
 		}
 		startKey = res.LastEvaluatedKey
 	}
+	return out, nil
+}
+
+// ListRecordsConsistent returns all records of a collection from a strongly
+// consistent base-table scan, ordered by created then id.
+func (d *Dynamo) ListRecordsConsistent(ctx context.Context, collectionID string) ([]map[string]any, error) {
+	var out []map[string]any
+	_, err := d.scanRecords(ctx, collectionID, func(rec map[string]any) error {
+		out = append(out, rec)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ci, cj := fmt.Sprint(out[i]["created"]), fmt.Sprint(out[j]["created"])
+		if ci != cj {
+			return ci < cj
+		}
+		return fmt.Sprint(out[i]["id"]) < fmt.Sprint(out[j]["id"])
+	})
 	return out, nil
 }
 

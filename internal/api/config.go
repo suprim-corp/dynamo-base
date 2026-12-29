@@ -6,8 +6,11 @@ import (
 	"strings"
 )
 
-// DefaultMaxBodyBytes is the default maximum request body size (4 MiB).
+// DefaultMaxBodyBytes is the default maximum JSON request body size (4 MiB).
 const DefaultMaxBodyBytes int64 = 4 << 20
+
+// DefaultMaxUploadBodyBytes is the default maximum multipart upload body size.
+const DefaultMaxUploadBodyBytes int64 = 64 << 20
 
 // Config controls CORS, request body limits and HTTP defaults.
 type Config struct {
@@ -17,8 +20,11 @@ type Config struct {
 	// AllowCredentials sends Access-Control-Allow-Credentials for exact
 	// origin allowlist entries. It cannot be combined with "*".
 	AllowCredentials bool
-	// MaxBodyBytes limits request body reads. Zero uses DefaultMaxBodyBytes.
+	// MaxBodyBytes limits JSON request body reads. Zero uses DefaultMaxBodyBytes.
 	MaxBodyBytes int64
+	// MaxUploadBodyBytes limits multipart record upload bodies. Zero uses
+	// DefaultMaxUploadBodyBytes.
+	MaxUploadBodyBytes int64
 }
 
 // NormalizeConfig validates and normalizes API configuration.
@@ -28,6 +34,12 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	}
 	if cfg.MaxBodyBytes < 0 {
 		return Config{}, fmt.Errorf("max body bytes must be positive")
+	}
+	if cfg.MaxUploadBodyBytes == 0 {
+		cfg.MaxUploadBodyBytes = DefaultMaxUploadBodyBytes
+	}
+	if cfg.MaxUploadBodyBytes < 0 {
+		return Config{}, fmt.Errorf("max upload body bytes must be positive")
 	}
 	origins := make([]string, 0, len(cfg.AllowedOrigins))
 	seen := map[string]bool{}

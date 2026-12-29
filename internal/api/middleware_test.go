@@ -24,6 +24,7 @@ func TestCORSConfigValidation(t *testing.T) {
 		{name: "bad scheme", cfg: api.Config{AllowedOrigins: []string{"ftp://example.com"}}, wantErr: true},
 		{name: "path not allowed", cfg: api.Config{AllowedOrigins: []string{"https://example.com/path"}}, wantErr: true},
 		{name: "negative body", cfg: api.Config{MaxBodyBytes: -1}, wantErr: true},
+		{name: "negative upload body", cfg: api.Config{MaxUploadBodyBytes: -1}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -31,8 +32,8 @@ func TestCORSConfigValidation(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("NormalizeConfig error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if err == nil && got.MaxBodyBytes == 0 {
-				t.Fatal("expected default MaxBodyBytes")
+			if err == nil && (got.MaxBodyBytes == 0 || got.MaxUploadBodyBytes == 0) {
+				t.Fatal("expected default body limits")
 			}
 		})
 	}

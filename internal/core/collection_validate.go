@@ -117,6 +117,12 @@ func validateCollection(col map[string]any) error {
 					}
 				}
 			}
+			if ftype == "file" {
+				if msg := validateFileFieldSchema(fm, fname); msg != "" {
+					verr.add("fields", msg)
+					continue
+				}
+			}
 			if seen[fname] {
 				verr.add("fields", fmt.Sprintf("Duplicate field name %q.", fname))
 				continue

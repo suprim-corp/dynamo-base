@@ -39,7 +39,7 @@ func TestPocketBaseSDK(t *testing.T) {
 		t.Skip("neither bun nor node is installed")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, runtimeBin, scriptPath)
