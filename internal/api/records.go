@@ -24,7 +24,7 @@ func (s *Server) handleRecordView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := s.actor(r)
-	rec, err := s.app.ViewRecord(r.Context(), col, r.PathValue("id"), actor)
+	rec, err := s.app.ViewRecord(r.Context(), col, r.PathValue("id"), actor, r.URL.Query())
 	if err != nil {
 		s.handleError(w, r, err, "")
 		return
@@ -43,7 +43,7 @@ func (s *Server) handleRecordCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := s.actor(r)
-	rec, err := s.app.CreateRecord(r.Context(), col, body, actor)
+	rec, err := s.app.CreateRecord(r.Context(), col, body, actor, r.URL.Query())
 	if err != nil {
 		s.handleError(w, r, err, "Failed to create record.")
 		return
@@ -62,7 +62,7 @@ func (s *Server) handleRecordUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := s.actor(r)
-	rec, err := s.app.UpdateRecord(r.Context(), col, r.PathValue("id"), body, actor)
+	rec, err := s.app.UpdateRecord(r.Context(), col, r.PathValue("id"), body, actor, r.URL.Query())
 	if err != nil {
 		s.handleError(w, r, err, "Failed to update record.")
 		return

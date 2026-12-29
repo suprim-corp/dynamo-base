@@ -118,7 +118,7 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 	}, nil
 }
 
-func (a *App) ViewRecord(ctx context.Context, col map[string]any, id string, actor *Actor) (map[string]any, error) {
+func (a *App) ViewRecord(ctx context.Context, col map[string]any, id string, actor *Actor, q map[string][]string) (map[string]any, error) {
 	rec, err := a.st.GetRecord(ctx, collectionID(col), id)
 	if err != nil {
 		return nil, err
@@ -138,10 +138,10 @@ func (a *App) ViewRecord(ctx context.Context, col map[string]any, id string, act
 		}
 	}
 
-	return presentRecord(col, rec, actor, false), nil
+	return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
 }
 
-func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[string]any, actor *Actor) (map[string]any, error) {
+func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[string]any, actor *Actor, q map[string][]string) (map[string]any, error) {
 	if collectionType(col) == CollectionTypeView {
 		return nil, &ValidationError{Fields: map[string]string{"collection": "Unsupported collection type."}}
 	}
@@ -177,10 +177,10 @@ func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[str
 		}
 		return nil, err
 	}
-	return presentRecord(col, rec, actor, false), nil
+	return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
 }
 
-func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, body map[string]any, actor *Actor) (map[string]any, error) {
+func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, body map[string]any, actor *Actor, q map[string][]string) (map[string]any, error) {
 	existing, err := a.st.GetRecord(ctx, collectionID(col), id)
 	if err != nil {
 		return nil, err
@@ -215,7 +215,7 @@ func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, b
 	if err := a.st.PutRecord(ctx, collectionID(col), rec); err != nil {
 		return nil, err
 	}
-	return presentRecord(col, rec, actor, false), nil
+	return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
 }
 
 func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, actor *Actor) error {

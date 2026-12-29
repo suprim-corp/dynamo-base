@@ -72,7 +72,7 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 | GET/PATCH/DELETE | `/api/collections/{idOrName}`                      | superuser only; rename updates alias                          |
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
 | GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields` |
-| GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply                                                   |
+| GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}`                                     |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
 | POST             | `/api/collections/_superusers/auth-with-password`  | superuser login                                               |
@@ -164,5 +164,16 @@ docker run -d --rm --name dynamodb-local -p 8001:8000 amazon/dynamodb-local:late
 DYNAMO_BASE_ENDPOINT=http://localhost:8001 go test ./... -count=1
 ```
 
-Integration tests are skipped when `DYNAMO_BASE_ENDPOINT` is unset. Each test
-run uses a unique table name.
+The integration tests are skipped when `DYNAMO_BASE_ENDPOINT` is unset. Each
+test run uses a unique table name.
+
+`TestPocketBaseSDK` drives the API through the official PocketBase JS SDK
+(`tests/sdk/run.mjs`): health, superuser auth, collections, record CRUD,
+`pb.filter`, pagination, `fields` projection, API rules, auth sign-up, login,
+refresh, `emailVisibility` and token-based owner access. It needs the SDK
+installed and `bun` or `node` on PATH, and is skipped otherwise:
+
+```bash
+cd tests/sdk && bun install && cd ../..
+DYNAMO_BASE_ENDPOINT=http://localhost:8001 go test ./internal/api -run TestPocketBaseSDK -count=1 -v
+```
