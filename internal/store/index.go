@@ -23,9 +23,13 @@ const (
 	// sortKeyBoundMax sorts after every suffix byte used in sort keys while
 	// staying valid UTF-8 (U+10FFFF).
 	sortKeyBoundMax = "\xf4\x8f\xbf\xbf"
-	// invertASCIITerminator sorts after every inverted ASCII byte and keeps
+	// invertTieTerminator sorts after every inverted tie byte and keeps
 	// variable-length tie suffixes order-reversing and prefix-free.
-	invertASCIITerminator = "\xef\xbf\xbd"
+	invertTieTerminator = "\xef\xbf\xbd"
+	// IndexGenerationLength matches core's generated ID length so index
+	// validation exercises exactly the same key sizes as a real rebuild.
+	IndexGenerationLength = 15
+	indexValidationGen    = "000000000000000"
 )
 
 var (
@@ -227,22 +231,21 @@ func indexValuePrefix(v any) (string, error) {
 	return enc + "\x00\x00", nil
 }
 
-// invertASCIISuffix reverses the byte order of a tie suffix made only of
-// ASCII bytes (created timestamp, separator and record id). Appending a
-// terminator greater than every mapped byte keeps shorter suffixes sorting
-// after their extensions, so reverse scans return ties in original order.
-func invertASCIISuffix(s string) (string, error) {
+// invertTieSuffix reverses the byte order of a tie suffix, including
+// non-ASCII record ids. Each byte b maps to code point 0xff-b, whose UTF-8
+// encoding is valid and ordered by code point, so concatenated encodings
+// reverse the original byte order and stay self-delimiting (1 byte for
+// 0x00..0x7f, 2 bytes for 0x80..0xff). The U+FFFD terminator sorts after every
+// mapped code point and makes a shorter suffix sort after its extensions, so
+// reverse scans return ties in original created/record-id order.
+func invertTieSuffix(s string) string {
 	var b strings.Builder
-	b.Grow(len(s) + len(invertASCIITerminator))
+	b.Grow(len(s)*2 + len(invertTieTerminator))
 	for i := range len(s) {
-		c := s[i]
-		if c >= 0x80 {
-			return "", ErrUnsupportedIndexValue
-		}
-		b.WriteByte(0x7f - c)
+		b.WriteRune(rune(0xff - int(s[i])))
 	}
-	b.WriteString(invertASCIITerminator)
-	return b.String(), nil
+	b.WriteString(invertTieTerminator)
+	return b.String()
 }
 
 func indexSortKey(enc, created, rid string) string {
@@ -253,12 +256,8 @@ func indexSortKey(enc, created, rid string) string {
 // bounds are identical to the ascending partition; only the tie suffix is
 // inverted, so a reverse scan returns values descending with ties (created,
 // then record id) ascending, matching the stable in-memory sort.
-func indexDescSortKey(enc, created, rid string) (string, error) {
-	suffix, err := invertASCIISuffix(created + "\x00" + rid)
-	if err != nil {
-		return "", err
-	}
-	return enc + "\x00\x00" + suffix, nil
+func indexDescSortKey(enc, created, rid string) string {
+	return enc + "\x00\x00" + invertTieSuffix(created+"\x00"+rid)
 }
 
 func validateIndexKeys(pk, sk string) error {
@@ -328,10 +327,7 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 		})
 
 		descPK := sortDescIndexPrefix(cid, gen, field.Name)
-		descSK, err := indexDescSortKey(enc, created, rid)
-		if err != nil {
-			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
-		}
+		descSK := indexDescSortKey(enc, created, rid)
 		if err := validateIndexKeys(descPK, descSK); err != nil {
 			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
 		}

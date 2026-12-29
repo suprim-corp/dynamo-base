@@ -191,6 +191,9 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			}
 			continue
 		}
+		if errors.Is(err, store.ErrIndexValueTooLarge) || errors.Is(err, store.ErrUnsupportedIndexValue) {
+			return indexValidationError(err)
+		}
 		return err
 	}
 }

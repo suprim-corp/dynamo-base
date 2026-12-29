@@ -22,7 +22,7 @@ func (d *Dynamo) ValidateIndexes(ctx context.Context, collectionID string, field
 		return nil
 	}
 	_, err := d.scanRecords(ctx, collectionID, func(rec map[string]any) error {
-		if _, err := d.buildIndexEntries(collectionID, "validate", rec, fields); err != nil {
+		if _, err := d.buildIndexEntries(collectionID, indexValidationGen, rec, fields); err != nil {
 			return fmt.Errorf("record %v: %w", rec["id"], err)
 		}
 		return nil

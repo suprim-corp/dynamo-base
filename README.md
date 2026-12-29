@@ -52,9 +52,10 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
   DynamoDB range queries match filter/sort semantics. The ascending partition
   appends `created` then the record id, so ties come back in creation order.
 - The descending partition keeps the same ascending value encoding (so value
-  bounds are identical) and inverts the ASCII `created`/record-id tie suffix
-  with a terminator. A reverse scan returns values descending while ties stay
-  in ascending `created` order, matching the stable in-memory sort.
+  bounds are identical) and inverts the `created`/record-id tie suffix with a
+  binary-safe, valid-UTF-8 encoding and terminator. A reverse scan returns
+  values descending while ties stay in ascending `created` order, matching the
+  stable in-memory sort, including non-ASCII custom record IDs.
 - Every generated key is checked against DynamoDB's 2048-byte partition-key and
   1024-byte sort-key limits before a write; values that would exceed them fail
   as validation errors instead of reaching DynamoDB. The compact tie-suffix

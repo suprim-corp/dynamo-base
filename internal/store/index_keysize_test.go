@@ -120,6 +120,72 @@ func TestMaxLengthIndexedStringsFitIndexKeys(t *testing.T) {
 	}
 }
 
+func TestIndexedNonASCIIRecordIDsRoundTrip(t *testing.T) {
+	d := newTestStore(t)
+	ctx := context.Background()
+	const cid = "ciduni000000001"
+	index := store.RecordIndex{
+		Generation: testGen,
+		Fields:     []store.IndexField{{Name: "title", Type: "text"}},
+	}
+	records := []struct {
+		id     string
+		title  string
+		create string
+	}{
+		{"é000000000000", "beta", "2026-01-01 00:00:02.000Z"},
+		{"你000000000000", "alpha", "2026-01-01 00:00:01.000Z"},
+	}
+	for _, r := range records {
+		rec := map[string]any{"id": r.id, "created": r.create, "title": r.title}
+		if err := d.CreateRecord(ctx, cid, rec, index); err != nil {
+			t.Fatalf("CreateRecord %q: %v", r.id, err)
+		}
+	}
+	if err := d.ValidateIndexes(ctx, cid, index.Fields); err != nil {
+		t.Fatalf("ValidateIndexes: %v", err)
+	}
+	for _, ascending := range []bool{true, false} {
+		cands := collectCandidates(t, d, store.RecordQuery{
+			CollectionID: cid, IndexGen: testGen, Mode: store.QueryRange, Field: "title", Ascending: ascending,
+		})
+		want := []string{"你000000000000", "é000000000000"}
+		if !ascending {
+			want = []string{"é000000000000", "你000000000000"}
+		}
+		assertIDs(t, fmt.Sprintf("sort ascending=%v", ascending), cands, want...)
+	}
+	cands := collectCandidates(t, d, store.RecordQuery{
+		CollectionID: cid, IndexGen: testGen, Mode: store.QueryRange, Field: "title", EqValue: "beta",
+	})
+	assertIDs(t, "eq beta non-ASCII id", cands, "é000000000000")
+}
+
+func TestValidateIndexesUsesRealGenerationLength(t *testing.T) {
+	d := newTestStore(t)
+	ctx := context.Background()
+	const cid = "cidbig000000002"
+	// 410-byte field name + 400-byte NUL value: eq pk is 2051 bytes with a
+	// real 15-byte generation and 2044 bytes with the old 8-byte "validate".
+	field := strings.Repeat("f", 410)
+	value := strings.Repeat("\x00", store.MaxIndexedStringLength)
+	rec := map[string]any{
+		"id":      "rec000000000001",
+		"created": "2026-01-01 00:00:01.000Z",
+		field:     value,
+	}
+	if err := d.CreateRecord(ctx, cid, rec, store.RecordIndex{}); err != nil {
+		t.Fatalf("CreateRecord raw: %v", err)
+	}
+	fields := []store.IndexField{{Name: field, Type: "text"}}
+	if err := d.ValidateIndexes(ctx, cid, fields); !errors.Is(err, store.ErrIndexValueTooLarge) {
+		t.Fatalf("ValidateIndexes error = %v, want ErrIndexValueTooLarge", err)
+	}
+	if _, err := d.RebuildIndexes(ctx, cid, "000000000000000", fields); !errors.Is(err, store.ErrIndexValueTooLarge) {
+		t.Fatalf("RebuildIndexes error = %v, want ErrIndexValueTooLarge", err)
+	}
+}
+
 func TestIndexKeysRejectOversizedEncodedKeys(t *testing.T) {
 	d := newTestStore(t)
 	ctx := context.Background()
