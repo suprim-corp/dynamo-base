@@ -49,69 +49,6 @@ func relationTargetsCollection(f FieldDef, targetCol map[string]any) bool {
 		(f.CollectionID == collectionID(targetCol) || f.CollectionID == collectionName(targetCol))
 }
 
-// cascadeRelationDeletes deletes records whose cascadeDelete relation points
-// at the deleted record, including self-referential relations.
-func (a *App) cascadeRelationDeletes(ctx context.Context, targetCol map[string]any, targetRecID string, visited map[string]bool) error {
-	key := collectionID(targetCol) + "#" + targetRecID
-	if visited[key] {
-		return nil
-	}
-	visited[key] = true
-
-	cols, err := a.st.ListCollections(ctx)
-	if err != nil {
-		return err
-	}
-	for _, col := range cols {
-		cascadeFields := make([]FieldDef, 0)
-		for _, f := range collectionFields(col) {
-			if f.CascadeDelete && relationTargetsCollection(f, targetCol) {
-				cascadeFields = append(cascadeFields, f)
-			}
-		}
-		if len(cascadeFields) == 0 {
-			continue
-		}
-		records, err := a.cascadeCandidates(ctx, col, cascadeFields, targetRecID)
-		if err != nil {
-			return err
-		}
-		for _, rec := range records {
-			if collectionID(col) == collectionID(targetCol) && strVal(rec, "id") == targetRecID {
-				continue
-			}
-			if !cascadeMatches(rec, cascadeFields, targetRecID) {
-				continue
-			}
-			if err := a.st.DeleteRecord(ctx, collectionID(col), strVal(rec, "id"), rec, recordIndexState(col)); err != nil {
-				if !errors.Is(err, store.ErrNotFound) {
-					return err
-				}
-				continue
-			}
-			a.deleteRecordFiles(ctx, col, rec)
-			if collectionIsAuth(col) {
-				a.realtime.syncAuthRecord(col, "delete", rec)
-			}
-			if err := a.cascadeRelationDeletes(ctx, col, strVal(rec, "id"), visited); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func cascadeMatches(rec map[string]any, fields []FieldDef, targetRecID string) bool {
-	for _, f := range fields {
-		for _, id := range relationIDs(rec, f.Name) {
-			if id == targetRecID {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // cascadeCandidates narrows cascade targets using an indexed single relation
 // when every cascade field is indexed; otherwise it scans the collection.
 func (a *App) cascadeCandidates(ctx context.Context, col map[string]any, fields []FieldDef, targetID string) ([]map[string]any, error) {

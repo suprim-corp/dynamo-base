@@ -354,6 +354,7 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 		return err
 	}
 	visited := map[string]bool{}
+	deletedIDs := map[string]bool{}
 	for _, rec := range records {
 		id := strVal(rec, "id")
 		deleted, err := a.deleteStoredRecord(ctx, &col, id)
@@ -364,7 +365,10 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 			continue
 		}
 		a.deleteRecordFiles(ctx, col, deleted)
-		if err := a.cascadeRelationDeletes(ctx, col, id, visited); err != nil {
+		deletedIDs[id] = true
+	}
+	if len(deletedIDs) > 0 {
+		if err := a.cascadeDeletedRecords(ctx, col, deletedIDs, visited); err != nil {
 			return err
 		}
 	}
