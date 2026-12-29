@@ -49,3 +49,29 @@ func TestBuildRelationValueSingleAndMultipleModifiers(t *testing.T) {
 	}
 	_ = appended
 }
+
+func TestBuildRelationValueEnforcesMinSelectForSingle(t *testing.T) {
+	single := FieldDef{Name: "author", Type: "relation", MaxSelect: 1, MinSelect: 1}
+	if _, msg := buildRelationValue(single, nil, "", ""); msg == "" {
+		t.Fatal("expected minSelect error for empty single relation")
+	}
+	if _, msg := buildRelationValue(single, "abc", "abc", "subtract"); msg == "" {
+		t.Fatal("expected minSelect error when subtracting the last single relation id")
+	}
+}
+
+func TestRelationTargetsCollectionAcceptsLegacyName(t *testing.T) {
+	target := map[string]any{"id": "target000000001", "name": "authors"}
+	legacy := FieldDef{Type: "relation", CollectionID: "authors"}
+	byID := FieldDef{Type: "relation", CollectionID: "target000000001"}
+	other := FieldDef{Type: "relation", CollectionID: "other"}
+	if !relationTargetsCollection(legacy, target) {
+		t.Fatal("legacy name relation should match target collection")
+	}
+	if !relationTargetsCollection(byID, target) {
+		t.Fatal("id relation should match target collection")
+	}
+	if relationTargetsCollection(other, target) {
+		t.Fatal("unrelated relation should not match")
+	}
+}

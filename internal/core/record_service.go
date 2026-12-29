@@ -207,7 +207,7 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			if collectionIsAuth(col) {
 				a.realtime.syncAuthRecord(col, "delete", existing)
 			}
-			if cascadeErr := a.cascadeRelationDeletes(ctx, collectionID(col), id, map[string]bool{}); cascadeErr != nil {
+			if cascadeErr := a.cascadeRelationDeletes(ctx, col, id, map[string]bool{}); cascadeErr != nil {
 				return cascadeErr
 			}
 		}

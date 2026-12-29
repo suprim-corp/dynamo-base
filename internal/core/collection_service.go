@@ -306,7 +306,7 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 	if boolVal(col, "system") {
 		return ErrForbidden
 	}
-	refs, err := a.referencingCollections(ctx, collectionID(col))
+	refs, err := a.referencingCollections(ctx, col)
 	if err != nil {
 		return err
 	}
@@ -343,7 +343,7 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	}
 	visited := map[string]bool{}
 	for _, id := range ids {
-		if err := a.cascadeRelationDeletes(ctx, collectionID(col), id, visited); err != nil {
+		if err := a.cascadeRelationDeletes(ctx, col, id, visited); err != nil {
 			return err
 		}
 	}

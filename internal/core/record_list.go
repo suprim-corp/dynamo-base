@@ -39,6 +39,9 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 		}
 	}
 
+	if err := validateFilterRelationPaths(col, filterExpr); err != nil {
+		return ListResult{}, err
+	}
 	filterProg, err := filter.Compile(filterExpr)
 	if err != nil {
 		return ListResult{}, &ValidationError{Fields: map[string]string{"filter": err.Error()}}
@@ -77,19 +80,25 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 	now := time.Now()
 	relResolver := newRelationResolver(a)
 	match := func(rec map[string]any) (bool, error) {
-		fctx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
-		rels, err := relResolver.contextFor(ctx, col, rec, filterExpr, ruleExpr)
-		if err != nil {
-			return false, err
-		}
-		fctx.Relations = rels
 		if ruleProg != nil {
-			ok, err := ruleProg.Match(fctx)
+			ruleCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
+			ruleRels, err := relResolver.contextFor(ctx, col, rec, ruleExpr)
+			if err != nil {
+				return false, err
+			}
+			ruleCtx.Relations = ruleRels
+			ok, err := ruleProg.Match(ruleCtx)
 			if err != nil || !ok {
 				return false, err
 			}
 		}
-		return filterProg.Match(fctx)
+		filterCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
+		filterRels, err := relResolver.filterContextFor(ctx, col, rec, actor, filterExpr)
+		if err != nil {
+			return false, err
+		}
+		filterCtx.Relations = filterRels
+		return filterProg.Match(filterCtx)
 	}
 	if plan.ordered {
 		return a.listOrdered(ctx, col, actor, params, cursorPresent, cursorToken, plan, match, q)

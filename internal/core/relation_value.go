@@ -20,10 +20,14 @@ func buildRelationValue(f FieldDef, current, raw any, modifier string) (any, str
 		if len(vals) > 1 {
 			return nil, "Must be a single record id."
 		}
-		if len(vals) == 0 {
-			return "", ""
+		value := ""
+		if len(vals) == 1 {
+			value = fmt.Sprint(vals[0])
 		}
-		return fmt.Sprint(vals[0]), ""
+		if value == "" && f.MinSelect > 0 {
+			return nil, fmt.Sprintf("Must select at least %d records.", f.MinSelect)
+		}
+		return value, ""
 	}
 
 	var out []any
@@ -58,6 +62,9 @@ func buildRelationValue(f FieldDef, current, raw any, modifier string) (any, str
 			return nil, "Must be a single record id."
 		}
 		if len(out) == 0 {
+			if f.MinSelect > 0 {
+				return nil, fmt.Sprintf("Must select at least %d records.", f.MinSelect)
+			}
 			return "", ""
 		}
 		return fmt.Sprint(out[0]), ""

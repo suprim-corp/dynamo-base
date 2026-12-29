@@ -318,10 +318,11 @@ These are deliberate for the first version and are the places to optimize next:
   records for each candidate (batch reads cached per request), so filtering an
   unindexed collection by a relation adds DynamoDB read requests per batch of
   candidates. Index the relation id itself for direct equality pushdown.
-- **Relation cascade uses GSI listings.** Cascade deletes scan referencing
-  collections via `gsi1` (eventually consistent on real AWS), so a record
-  written just before a cascade delete can briefly be missed. Back-relations
-  and multi-hop join filters are not implemented; nested expand (up to depth 6)
+- **Relation cascade scan fallback.** Cascade deletes query an indexed single
+  relation when available; otherwise they scan referencing collections via
+  `gsi1` (eventually consistent on real AWS), so a record written just before
+  a cascade delete can briefly be missed. Back-relations and multi-hop join
+  filters are not implemented (they return 400); nested expand (up to depth 6)
   is.
 - **Realtime latency and replay.** SSE events arrive through Streams polling
   (default 500 ms) plus stream propagation, usually around 1 second. Delivery

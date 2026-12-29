@@ -66,9 +66,9 @@ func (d *Dynamo) GetRecord(ctx context.Context, collectionID, recordID string) (
 	return decodeData(out.Item, "data")
 }
 
-// GetRecords fetches records by id in batch chunks, strongly consistent.
+// GetRecords fetches records by id in batch chunks, strongly consistent and
+// retrying unprocessed keys.
 func (d *Dynamo) GetRecords(ctx context.Context, collectionID string, ids []string) (map[string]map[string]any, error) {
-	out := make(map[string]map[string]any, len(ids))
 	seen := make(map[string]bool, len(ids))
 	unique := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -78,38 +78,7 @@ func (d *Dynamo) GetRecords(ctx context.Context, collectionID string, ids []stri
 		seen[id] = true
 		unique = append(unique, id)
 	}
-	for start := 0; start < len(unique); start += 100 {
-		end := start + 100
-		if end > len(unique) {
-			end = len(unique)
-		}
-		keys := make([]map[string]types.AttributeValue, 0, end-start)
-		for _, id := range unique[start:end] {
-			keys = append(keys, map[string]types.AttributeValue{
-				"pk": sAttr(recordPK(collectionID, id)),
-				"sk": sAttr(recordSK),
-			})
-		}
-		res, err := d.client.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{
-			RequestItems: map[string]types.KeysAndAttributes{
-				d.table: {
-					Keys:           keys,
-					ConsistentRead: aws.Bool(true),
-				},
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range res.Responses[d.table] {
-			rec, err := decodeData(item, "data")
-			if err != nil {
-				return nil, err
-			}
-			out[fmt.Sprint(rec["id"])] = rec
-		}
-	}
-	return out, nil
+	return d.getRecordsByIDs(ctx, collectionID, unique)
 }
 
 func (d *Dynamo) recordItem(collectionID string, rec map[string]any) (map[string]types.AttributeValue, error) {

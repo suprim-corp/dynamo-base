@@ -34,7 +34,18 @@ func (a *App) ruleContext(ctx context.Context, col, rec map[string]any, actor *A
 	return fctx
 }
 
+// contextFor resolves raw target records for trusted server rules.
 func (r *relationResolver) contextFor(ctx context.Context, col, rec map[string]any, exprs ...string) (map[string]any, error) {
+	return r.resolve(ctx, col, rec, nil, false, exprs...)
+}
+
+// filterContextFor resolves target records for user filters: each target must
+// satisfy its viewRule and is presented with hidden/auth fields stripped.
+func (r *relationResolver) filterContextFor(ctx context.Context, col, rec map[string]any, actor *Actor, exprs ...string) (map[string]any, error) {
+	return r.resolve(ctx, col, rec, actor, true, exprs...)
+}
+
+func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any, actor *Actor, applyVisibility bool, exprs ...string) (map[string]any, error) {
 	if !strings.Contains(strings.Join(exprs, " "), ".") {
 		return nil, nil
 	}
@@ -68,19 +79,33 @@ func (r *relationResolver) contextFor(ctx context.Context, col, rec map[string]a
 		if err != nil {
 			return nil, err
 		}
-		if f.MaxSelect <= 1 {
-			if targetRec, ok := found[ids[0]]; ok {
-				out[f.Name] = targetRec
+		visible := make([]any, 0, len(ids))
+		for _, id := range ids {
+			targetRec, ok := found[id]
+			if !ok {
+				continue
 			}
+			if applyVisibility {
+				ok, err = r.app.actorCanViewRecord(ctx, target, targetRec, actor, r)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					continue
+				}
+				visible = append(visible, presentRecord(target, targetRec, actor, false))
+			} else {
+				visible = append(visible, targetRec)
+			}
+		}
+		if len(visible) == 0 {
 			continue
 		}
-		list := make([]any, 0, len(ids))
-		for _, id := range ids {
-			if targetRec, ok := found[id]; ok {
-				list = append(list, targetRec)
-			}
+		if f.MaxSelect <= 1 {
+			out[f.Name] = visible[0]
+			continue
 		}
-		out[f.Name] = list
+		out[f.Name] = visible
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -117,13 +142,13 @@ func (r *relationResolver) records(ctx context.Context, colID string, ids []stri
 		if err != nil {
 			return nil, err
 		}
-		for id, rec := range loaded {
-			cached[id] = rec
+		for _, id := range missing {
+			cached[id] = loaded[id]
 		}
 	}
 	out := make(map[string]map[string]any, len(ids))
 	for _, id := range ids {
-		if rec, ok := cached[id]; ok {
+		if rec := cached[id]; rec != nil {
 			out[id] = rec
 		}
 	}

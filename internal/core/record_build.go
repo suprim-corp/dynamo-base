@@ -87,6 +87,10 @@ func buildRecord(col map[string]any, existing, body map[string]any, creating boo
 			continue
 		}
 		if raw == nil {
+			if f.Type == "relation" && f.MinSelect > 0 {
+				verr.add(key, fmt.Sprintf("Must select at least %d records.", f.MinSelect))
+				continue
+			}
 			delete(rec, fieldKey)
 			continue
 		}

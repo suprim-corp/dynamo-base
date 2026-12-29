@@ -41,6 +41,7 @@ export async function runRelationFlow(adminPb, baseUrl) {
       fields: [
         { name: "name", type: "text", required: true },
         { name: "public", type: "bool" },
+        { name: "secret", type: "text", hidden: true },
         { name: "org", type: "relation", collectionId: orgs.id, maxSelect: 1 },
       ],
       listRule: "",
@@ -81,8 +82,13 @@ export async function runRelationFlow(adminPb, baseUrl) {
     goTag = await tagsService.create({ name: "go" })
     rustTag = await tagsService.create({ name: "rust" })
     sqlTag = await tagsService.create({ name: "sql" })
-    ada = await authorsService.create({ name: "Ada", public: true, org: acme.id })
-    secretAuthor = await authorsService.create({ name: "Secret", public: false, org: acme.id })
+    ada = await authorsService.create({ name: "Ada", public: true, org: acme.id, secret: "ada-secret" })
+    secretAuthor = await authorsService.create({
+      name: "Secret",
+      public: false,
+      org: acme.id,
+      secret: "secret-value",
+    })
     const book = await booksService.create({
       title: "Book One",
       author: ada.id,
@@ -174,6 +180,40 @@ export async function runRelationFlow(adminPb, baseUrl) {
       .collection("sdk_rel_books")
       .getOne(secretBook.id, { expand: "author" })
     assert.equal(guestOne.expand, undefined)
+
+    const secretFilter = await guest
+      .collection("sdk_rel_books")
+      .getList(1, 10, {
+        filter: guest.filter("author.name = {:name}", { name: "Secret" }),
+      })
+    assert.equal(secretFilter.totalItems, 0)
+
+    const hiddenFilter = await guest
+      .collection("sdk_rel_books")
+      .getList(1, 10, {
+        filter: guest.filter("author.secret = {:value}", { value: "secret-value" }),
+      })
+    assert.equal(hiddenFilter.totalItems, 0)
+
+    const adminHidden = await booksService.getList(1, 10, {
+      filter: adminPb.filter("author.secret = {:value}", { value: "secret-value" }),
+    })
+    assert.equal(adminHidden.totalItems, 1)
+  })
+
+  await step("unsupported deeper and back-relation filters return 400", async () => {
+    await assert.rejects(
+      booksService.getList(1, 10, { filter: 'author.org.name = "Acme"' }),
+      isClientError(400, (err) => {
+        assert.equal(err.response.data.filter.message, "Multi-hop relation filters are not supported.")
+      }),
+    )
+    await assert.rejects(
+      booksService.getList(1, 10, { filter: 'comments_via_post.title = "x"' }),
+      isClientError(400, (err) => {
+        assert.equal(err.response.data.filter.message, "Back-relation filters are not supported.")
+      }),
+    )
   })
 
   await step("relation set modifiers append and subtract multi ids", async () => {
@@ -197,5 +237,35 @@ export async function runRelationFlow(adminPb, baseUrl) {
     const book = await booksService.getFirstListItem('title = "Book One"')
     await authorsService.delete(ada.id)
     await assert.rejects(booksService.getOne(book.id), isClientError(404))
+  })
+
+  await step("self-referential cascade deletes descendants", async () => {
+    const employees = await adminPb.collections.create({
+      id: "sdkrelemployees",
+      name: "sdk_rel_employees",
+      type: "base",
+      fields: [
+        { name: "name", type: "text", required: true },
+        {
+          name: "manager",
+          type: "relation",
+          collectionId: "sdkrelemployees",
+          maxSelect: 1,
+          cascadeDelete: true,
+        },
+      ],
+      listRule: "",
+      viewRule: "",
+      createRule: "",
+      updateRule: "",
+      deleteRule: "",
+    })
+    const empService = adminPb.collection(employees.name)
+    const manager = await empService.create({ name: "Manager" })
+    const employee = await empService.create({ name: "Employee", manager: manager.id })
+    const grandchild = await empService.create({ name: "Grandchild", manager: employee.id })
+    await empService.delete(manager.id)
+    await assert.rejects(empService.getOne(employee.id), isClientError(404))
+    await assert.rejects(empService.getOne(grandchild.id), isClientError(404))
   })
 }

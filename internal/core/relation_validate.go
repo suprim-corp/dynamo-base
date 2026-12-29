@@ -43,19 +43,19 @@ func (a *App) validateRelationTargets(ctx context.Context, col map[string]any) e
 }
 
 // referencingCollections lists collections that declare a relation pointing
-// at targetID.
-func (a *App) referencingCollections(ctx context.Context, targetID string) ([]map[string]any, error) {
+// at targetCol, including legacy relations storing the collection name.
+func (a *App) referencingCollections(ctx context.Context, targetCol map[string]any) ([]map[string]any, error) {
 	cols, err := a.st.ListCollections(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []map[string]any
 	for _, col := range cols {
-		if collectionID(col) == targetID {
+		if collectionID(col) == collectionID(targetCol) {
 			continue
 		}
 		for _, f := range collectionFields(col) {
-			if f.Type == "relation" && f.CollectionID == targetID {
+			if relationTargetsCollection(f, targetCol) {
 				out = append(out, col)
 				break
 			}
