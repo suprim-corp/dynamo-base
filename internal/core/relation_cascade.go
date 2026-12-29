@@ -2,14 +2,17 @@ package core
 
 import (
 	"context"
-	"errors"
-
-	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
-type cascadeGroup struct {
+type plannedCascadeRecord struct {
+	colIdx int
+	id     string
+}
+
+type cascadeWork struct {
 	colIdx int
 	ids    map[string]bool
+	depth  int
 }
 
 func cascadeFieldsFor(col, targetCol map[string]any) []FieldDef {
@@ -45,17 +48,24 @@ func cascadeFieldsIndexed(col map[string]any, fields []FieldDef) bool {
 	return true
 }
 
-// cascadeDeletedRecords resolves cascade-delete targets for one or more
-// deleted records of the same collection. It loads referencing collections
-// once per cascade group, so truncating many records does not rescan every
-// referencing collection per record.
-func (a *App) cascadeDeletedRecords(ctx context.Context, targetCol map[string]any, targetIDs map[string]bool, visited map[string]bool) error {
-	if len(targetIDs) == 0 {
-		return nil
+func (a *App) cascadeRecordsFor(ctx context.Context, col map[string]any, fields []FieldDef, targetIDs map[string]bool) ([]map[string]any, error) {
+	if len(targetIDs) == 1 && cascadeFieldsIndexed(col, fields) {
+		id := ""
+		for value := range targetIDs {
+			id = value
+		}
+		return a.cascadeCandidates(ctx, col, fields, id)
 	}
+	return a.st.ListRecordsConsistent(ctx, collectionID(col))
+}
+
+// planCascade builds the full deletion graph level by level: level 0 are the
+// requested target records, deeper levels are cascade-dependent records.
+// Every referencing collection is scanned/queried once per cascade group.
+func (a *App) planCascade(ctx context.Context, targetCol map[string]any, targetIDs map[string]bool) ([]map[string]any, map[int][]plannedCascadeRecord, int, error) {
 	cols, err := a.st.ListCollections(ctx)
 	if err != nil {
-		return err
+		return nil, nil, 0, err
 	}
 	targetIdx := -1
 	for i := range cols {
@@ -68,32 +78,27 @@ func (a *App) cascadeDeletedRecords(ctx context.Context, targetCol map[string]an
 		cols = append(cols, targetCol)
 		targetIdx = len(cols) - 1
 	}
-	targetKeyPrefix := collectionID(cols[targetIdx]) + "#"
+	visited := map[string]bool{}
+	levels := map[int][]plannedCascadeRecord{}
+	targetCid := collectionID(cols[targetIdx])
 	for id := range targetIDs {
-		visited[targetKeyPrefix+id] = true
+		visited[targetCid+"#"+id] = true
+		levels[0] = append(levels[0], plannedCascadeRecord{colIdx: targetIdx, id: id})
 	}
-	queue := []cascadeGroup{{colIdx: targetIdx, ids: targetIDs}}
+	queue := []cascadeWork{{colIdx: targetIdx, ids: targetIDs, depth: 0}}
+	maxDepth := 0
 	for len(queue) > 0 {
-		group := queue[0]
+		work := queue[0]
 		queue = queue[1:]
-		target := cols[group.colIdx]
+		target := cols[work.colIdx]
 		for j := range cols {
 			cascadeFields := cascadeFieldsFor(cols[j], target)
 			if len(cascadeFields) == 0 {
 				continue
 			}
-			var candidates []map[string]any
-			if len(group.ids) == 1 && cascadeFieldsIndexed(cols[j], cascadeFields) {
-				id := ""
-				for value := range group.ids {
-					id = value
-				}
-				candidates, err = a.cascadeCandidates(ctx, cols[j], cascadeFields, id)
-			} else {
-				candidates, err = a.st.ListRecordsConsistent(ctx, collectionID(cols[j]))
-			}
+			candidates, err := a.cascadeRecordsFor(ctx, cols[j], cascadeFields, work.ids)
 			if err != nil {
-				return err
+				return nil, nil, 0, err
 			}
 			var next map[string]bool
 			for _, candidate := range candidates {
@@ -102,20 +107,14 @@ func (a *App) cascadeDeletedRecords(ctx context.Context, targetCol map[string]an
 					continue
 				}
 				key := collectionID(cols[j]) + "#" + recID
-				if visited[key] || !cascadeMatchesAny(candidate, cascadeFields, group.ids) {
+				if visited[key] || !cascadeMatchesAny(candidate, cascadeFields, work.ids) {
 					continue
 				}
 				visited[key] = true
-				deleted, err := a.deleteStoredRecord(ctx, &cols[j], recID)
-				if err != nil {
-					return err
-				}
-				if deleted == nil {
-					continue
-				}
-				a.deleteRecordFiles(ctx, cols[j], deleted)
-				if collectionIsAuth(cols[j]) {
-					a.realtime.syncAuthRecord(cols[j], "delete", deleted)
+				depth := work.depth + 1
+				levels[depth] = append(levels[depth], plannedCascadeRecord{colIdx: j, id: recID})
+				if depth > maxDepth {
+					maxDepth = depth
 				}
 				if next == nil {
 					next = map[string]bool{}
@@ -123,7 +122,36 @@ func (a *App) cascadeDeletedRecords(ctx context.Context, targetCol map[string]an
 				next[recID] = true
 			}
 			if len(next) > 0 {
-				queue = append(queue, cascadeGroup{colIdx: j, ids: next})
+				queue = append(queue, cascadeWork{colIdx: j, ids: next, depth: work.depth + 1})
+			}
+		}
+	}
+	return cols, levels, maxDepth, nil
+}
+
+// executeCascade plans and deletes target/cascade records deepest-first. If a
+// delete fails, undeleted ancestors remain and a retry can recompute the
+// remaining cascade work instead of orphaning descendants.
+func (a *App) executeCascade(ctx context.Context, targetCol map[string]any, targetIDs map[string]bool) error {
+	if len(targetIDs) == 0 {
+		return nil
+	}
+	cols, levels, maxDepth, err := a.planCascade(ctx, targetCol, targetIDs)
+	if err != nil {
+		return err
+	}
+	for depth := maxDepth; depth >= 0; depth-- {
+		for _, planned := range levels[depth] {
+			deleted, err := a.deleteStoredRecord(ctx, &cols[planned.colIdx], planned.id)
+			if err != nil {
+				return err
+			}
+			if deleted == nil {
+				continue
+			}
+			a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
+			if collectionIsAuth(cols[planned.colIdx]) {
+				a.realtime.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
 			}
 		}
 	}
@@ -138,9 +166,5 @@ func (a *App) cascadeRelationDeletes(ctx context.Context, targetCol map[string]a
 		return nil
 	}
 	visited[key] = true
-	err := a.cascadeDeletedRecords(ctx, targetCol, map[string]bool{targetRecID: true}, visited)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	return err
+	return a.executeCascade(ctx, targetCol, map[string]bool{targetRecID: true})
 }

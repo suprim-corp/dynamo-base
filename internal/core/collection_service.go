@@ -353,24 +353,14 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err != nil {
 		return err
 	}
-	visited := map[string]bool{}
-	deletedIDs := map[string]bool{}
+	ids := map[string]bool{}
 	for _, rec := range records {
-		id := strVal(rec, "id")
-		deleted, err := a.deleteStoredRecord(ctx, &col, id)
-		if err != nil {
-			return err
+		if id := strVal(rec, "id"); id != "" {
+			ids[id] = true
 		}
-		if deleted == nil {
-			continue
-		}
-		a.deleteRecordFiles(ctx, col, deleted)
-		deletedIDs[id] = true
 	}
-	if len(deletedIDs) > 0 {
-		if err := a.cascadeDeletedRecords(ctx, col, deletedIDs, visited); err != nil {
-			return err
-		}
+	if err := a.executeCascade(ctx, col, ids); err != nil {
+		return err
 	}
 	if collectionIsAuth(col) {
 		a.realtime.resetAuthForCollection(collectionID(col))
