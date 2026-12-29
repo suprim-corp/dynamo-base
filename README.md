@@ -36,9 +36,9 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 | Collection            | `collection#<id>`                                           | `meta`                                   | `data` (collection JSON)                                                                                           |
 | Collection name alias | `collection_name#<name>`                                    | `meta`                                   | `id`                                                                                                               |
 | Record                | `record#<collectionId>#<recordId>`                          | `data`                                   | `data` (record JSON), `gsi1pk=records#<collectionId>`, `gsi1sk=<created>#<recordId>`                               |
-| Eq index entry        | `idxeq#<collectionId>#<gen>#<field>#<hex(encoded value)>`   | `<created>#<recordId>`                   | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
-| Asc sort index entry  | `idxsort#<collectionId>#<gen>#<field>`                      | `<encoded value>\0\0<created>\0<recordId>` | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
-| Desc sort index entry | `idxsortd#<collectionId>#<gen>#<field>`                     | `<desc-encoded value>~<created>\0<recordId>` | `rid`, `gsi1pk=indexes#<collectionId>`, `gsi1sk=<pk>`                                                              |
+| Eq index entry        | `idxeq#<collectionId>#<gen>#<field>#<hex(encoded value)>`   | `<created>#<recordId>`                   | `rid`                                                                                                              |
+| Asc sort index entry  | `idxsort#<collectionId>#<gen>#<field>`                      | `<encoded value>\0\0<created>\0<recordId>` | `rid`                                                                                                              |
+| Desc sort index entry | `idxsortd#<collectionId>#<gen>#<field>`                     | `<encoded value>\0\0<inverted tie suffix>` | `rid`                                                                                                              |
 
 - Collection creation, rename and deletion update metadata and the name alias in
   a single `TransactWriteItems` call with condition expressions for uniqueness.
@@ -49,12 +49,19 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
   values, adding new ones); deletes remove the record and all its entries.
 - Sort index keys encode values in an order-preserving form (numbers as
   IEEE-754 bit patterns, strings with NUL escaping, missing values first) so
-  DynamoDB range queries match filter/sort semantics. Both sort keys append
-  `created` then the record id, so ties always come back in creation order,
-  matching the stable in-memory sort.
-- A descending sort index entry stores the value in reversed order using
-  printable ASCII, so `sort=-field` scans that partition forward and keeps the
-  same ascending `created` tie-break as the ascending partition.
+  DynamoDB range queries match filter/sort semantics. The ascending partition
+  appends `created` then the record id, so ties come back in creation order.
+- The descending partition keeps the same ascending value encoding (so value
+  bounds are identical) and inverts the ASCII `created`/record-id tie suffix
+  with a terminator. A reverse scan returns values descending while ties stay
+  in ascending `created` order, matching the stable in-memory sort.
+- Every generated key is checked against DynamoDB's 2048-byte partition-key and
+  1024-byte sort-key limits before a write; values that would exceed them fail
+  as validation errors instead of reaching DynamoDB. The compact tie-suffix
+  inversion also keeps descending keys within limits for 400-byte indexed
+  strings, including NUL-heavy values.
+- Index entries carry no `gsi1` attributes; generation cleanup scans base-table
+  key prefixes with strong consistency.
 - Record values are coerced to the declared field type before encoding, using
   the same rules as filter literals, so legacy values and type changes map to
   the keys queries look up.
@@ -75,17 +82,18 @@ index entries for them. Supported types: `text`, `email`, `url`, `editor`,
 `number`, `bool`, `date`, and single-value `select`. Multi-value `select`,
 `relation`, `file`, `json` and the primary key field cannot be indexed. Up to
 15 fields per collection can be indexed; indexed string values are capped at
-400 bytes so their keys stay under DynamoDB's key size limits.
+400 bytes and encoded keys are also checked against DynamoDB's key size limits.
 
 The query planner pushes down at most one index:
 
 - **Sort by an indexed field** (`sort=views`, `sort=-views`): queries that
-  field's sort index in order (descending sorts use the descending partition,
-  scanned forward; logical bounds are inverted there). Range conditions on the
-  same field (`views >= 10 && views < 20`) become sort-key bounds; equality
-  conditions use `begins_with`. Records missing the field are included (nulls
-  sort first ascending and last descending, matching in-memory sorting). Ties
-  within one value are ordered by `created`, then record id, in both directions.
+  field's sort index in order (descending sorts use the descending partition
+  scanned backward; value bounds are the same as ascending). Range conditions
+  on the same field (`views >= 10 && views < 20`) become sort-key bounds;
+  equality conditions use `begins_with`. Records missing the field are
+  included (nulls sort first ascending and last descending, matching in-memory
+  sorting). Ties within one value are ordered by `created`, then record id, in
+  both directions.
 - **Equality on an indexed field with the default/`created` sort**: queries the
   eq index partition, ordered by `created`. Empty-string equality is not pushed
   down because PocketBase matches NULL records as `""`.

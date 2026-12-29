@@ -12,10 +12,21 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// MaxIndexedStringLength caps string values stored in index keys. It keeps
-// both the eq partition key (hex-encoded) and the sort key under DynamoDB's
-// key size limits even when every byte is escaped.
+// MaxIndexedStringLength caps string values stored in index keys. The compact
+// descending encoding keeps every generated key under DynamoDB's limits for
+// any value up to this length, including NUL-heavy strings.
 const MaxIndexedStringLength = 400
+
+const (
+	maxPartitionKeyBytes = 2048
+	maxSortKeyBytes      = 1024
+	// sortKeyBoundMax sorts after every suffix byte used in sort keys while
+	// staying valid UTF-8 (U+10FFFF).
+	sortKeyBoundMax = "\xf4\x8f\xbf\xbf"
+	// invertASCIITerminator sorts after every inverted ASCII byte and keeps
+	// variable-length tie suffixes order-reversing and prefix-free.
+	invertASCIITerminator = "\xef\xbf\xbd"
+)
 
 var (
 	// ErrUnsupportedIndexValue indicates a non-scalar value in an indexed field.
@@ -31,8 +42,6 @@ type indexEntry struct {
 }
 
 func indexEntryKey(e indexEntry) string { return e.pk + "\x00" + e.sk }
-
-func indexGSIPK(cid string) string { return "indexes#" + cid }
 
 func genIndexPrefix(cid, gen, kind, field string) string {
 	return kind + "#" + cid + "#" + gen + "#" + field
@@ -132,9 +141,10 @@ func coerceRecordIndexValue(fieldType string, v any) (any, error) {
 //	number  -> "n" + 16 hex digits of the order-preserving IEEE-754 encoding
 //	string  -> "s" + NUL-escaped bytes (0x00 becomes 0x00 0x01)
 //
-// Index sort keys append "\x00\x00" + record id, which makes a value's key
-// range exactly [valuePrefix, valuePrefix+"\xff"] and keeps prefix ordering
-// identical to lexicographic (UTF-8 byte) ordering.
+// Ascending sort keys append "\x00\x00" + created + "\x00" + rid, and the
+// descending partition appends the inverted tie suffix instead. In both
+// partitions the value prefix keeps prefix ordering identical to lexicographic
+// (UTF-8 byte) ordering.
 func encodeIndexValue(v any) (string, error) {
 	switch x := v.(type) {
 	case nil:
@@ -217,50 +227,58 @@ func indexValuePrefix(v any) (string, error) {
 	return enc + "\x00\x00", nil
 }
 
-// encodeDescSortValue reverses the lexicographic order of enc while keeping
-// different values prefix-free. Each byte maps to two printable ASCII bytes
-// in '0'..'?' (inverted nibbles) so keys stay valid UTF-8; a '~' terminator
-// makes a shorter value sort after its longer extensions.
-func encodeDescSortValue(enc string) string {
-	const nibbleBase = 0x30
+// invertASCIISuffix reverses the byte order of a tie suffix made only of
+// ASCII bytes (created timestamp, separator and record id). Appending a
+// terminator greater than every mapped byte keeps shorter suffixes sorting
+// after their extensions, so reverse scans return ties in original order.
+func invertASCIISuffix(s string) (string, error) {
 	var b strings.Builder
-	b.Grow(len(enc)*2 + 1)
-	for i := range len(enc) {
-		c := enc[i]
-		b.WriteByte(nibbleBase + (15 - c>>4))
-		b.WriteByte(nibbleBase + (15 - c&0x0f))
+	b.Grow(len(s) + len(invertASCIITerminator))
+	for i := range len(s) {
+		c := s[i]
+		if c >= 0x80 {
+			return "", ErrUnsupportedIndexValue
+		}
+		b.WriteByte(0x7f - c)
 	}
-	b.WriteByte('~')
-	return b.String()
-}
-
-func descIndexValuePrefix(v any) (string, error) {
-	enc, err := encodeIndexValue(v)
-	if err != nil {
-		return "", err
-	}
-	return encodeDescSortValue(enc), nil
+	b.WriteString(invertASCIITerminator)
+	return b.String(), nil
 }
 
 func indexSortKey(enc, created, rid string) string {
 	return enc + "\x00\x00" + created + "\x00" + rid
 }
 
-func indexDescSortKey(enc, created, rid string) string {
-	return encodeDescSortValue(enc) + created + "\x00" + rid
+// indexDescSortKey keeps the value encoding ascending so value filters and
+// bounds are identical to the ascending partition; only the tie suffix is
+// inverted, so a reverse scan returns values descending with ties (created,
+// then record id) ascending, matching the stable in-memory sort.
+func indexDescSortKey(enc, created, rid string) (string, error) {
+	suffix, err := invertASCIISuffix(created + "\x00" + rid)
+	if err != nil {
+		return "", err
+	}
+	return enc + "\x00\x00" + suffix, nil
+}
+
+func validateIndexKeys(pk, sk string) error {
+	if len(pk) == 0 || len(pk) > maxPartitionKeyBytes || len(sk) == 0 || len(sk) > maxSortKeyBytes {
+		return ErrIndexValueTooLarge
+	}
+	return nil
 }
 
 // buildIndexEntries returns the eq and sort index items for rec in the given
 // generation. Every indexed field gets a sort entry (nil values use the null
 // encoding so sorting covers records missing the field); eq entries are
-// omitted for nil values.
+// omitted for nil values. Index items carry no GSI attributes: cleanup scans
+// the base table by pk prefix, so only the base key limits apply.
 func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields []IndexField) ([]indexEntry, error) {
 	if len(fields) == 0 {
 		return nil, nil
 	}
 	rid := fmt.Sprint(rec["id"])
 	created := fmt.Sprint(rec["created"])
-	gpk := indexGSIPK(cid)
 
 	entries := make([]indexEntry, 0, len(fields)*3)
 	for _, field := range fields {
@@ -280,44 +298,50 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 		if v != nil {
 			pk := eqIndexPK(cid, gen, field.Name, enc)
 			sk := created + "#" + rid
+			if err := validateIndexKeys(pk, sk); err != nil {
+				return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+			}
 			entries = append(entries, indexEntry{
 				pk: pk,
 				sk: sk,
 				item: map[string]types.AttributeValue{
-					"pk":     sAttr(pk),
-					"sk":     sAttr(sk),
-					"rid":    sAttr(rid),
-					"gsi1pk": sAttr(gpk),
-					"gsi1sk": sAttr(pk),
+					"pk":  sAttr(pk),
+					"sk":  sAttr(sk),
+					"rid": sAttr(rid),
 				},
 			})
 		}
 
 		pk := sortIndexPrefix(cid, gen, field.Name)
 		sk := indexSortKey(enc, created, rid)
+		if err := validateIndexKeys(pk, sk); err != nil {
+			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+		}
 		entries = append(entries, indexEntry{
 			pk: pk,
 			sk: sk,
 			item: map[string]types.AttributeValue{
-				"pk":     sAttr(pk),
-				"sk":     sAttr(sk),
-				"rid":    sAttr(rid),
-				"gsi1pk": sAttr(gpk),
-				"gsi1sk": sAttr(pk),
+				"pk":  sAttr(pk),
+				"sk":  sAttr(sk),
+				"rid": sAttr(rid),
 			},
 		})
 
 		descPK := sortDescIndexPrefix(cid, gen, field.Name)
-		descSK := indexDescSortKey(enc, created, rid)
+		descSK, err := indexDescSortKey(enc, created, rid)
+		if err != nil {
+			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+		}
+		if err := validateIndexKeys(descPK, descSK); err != nil {
+			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+		}
 		entries = append(entries, indexEntry{
 			pk: descPK,
 			sk: descSK,
 			item: map[string]types.AttributeValue{
-				"pk":     sAttr(descPK),
-				"sk":     sAttr(descSK),
-				"rid":    sAttr(rid),
-				"gsi1pk": sAttr(gpk),
-				"gsi1sk": sAttr(descPK),
+				"pk":  sAttr(descPK),
+				"sk":  sAttr(descSK),
+				"rid": sAttr(rid),
 			},
 		})
 	}

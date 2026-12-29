@@ -264,6 +264,9 @@ func (a *App) ReindexCollection(ctx context.Context, idOrName string) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	if err := a.st.ValidateIndexes(ctx, collectionID(col), indexedFieldSpecs(col)); err != nil {
+		return 0, indexValidationError(err)
+	}
 	_, count, err := a.rebuildIndexes(ctx, col, collectionName(col), indexSignature(col))
 	return count, err
 }

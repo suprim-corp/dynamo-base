@@ -39,10 +39,11 @@ type DynamoConfig struct {
 //	record#<cid>#<rid>       data  -> data: record object
 //	                                   gsi1pk: records#<cid>
 //	                                   gsi1sk: <created>#<rid>
-//	idxeq#<cid>#<field>#<hex(value)>  <created>#<rid> -> rid: <rid>
-//	                                   gsi1pk: indexes#<cid>, gsi1sk: <pk>
-//	idxsort#<cid>#<field>    <encoded value>\0\0<rid> -> rid: <rid>
-//	                                   gsi1pk: indexes#<cid>, gsi1sk: <pk>
+//	idxeq#<cid>#<gen>#<field>#<hex(value)>  <created>#<rid> -> rid: <rid>
+//	idxsort#<cid>#<gen>#<field>    <encoded>\0\0<created>\0<rid> -> rid: <rid>
+//	idxsortd#<cid>#<gen>#<field>   <encoded>\0\0<inverted created\0<rid>> -> rid: <rid>
+//
+// Index items carry no GSI attributes; cleanup scans the base table by pk.
 type Dynamo struct {
 	table  string
 	client *dynamodb.Client
