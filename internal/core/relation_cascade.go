@@ -5,8 +5,10 @@ import (
 )
 
 type plannedCascadeRecord struct {
-	colIdx int
-	id     string
+	colIdx       int
+	id           string
+	parentColIdx int
+	parentIDs    map[string]bool
 }
 
 type cascadeWork struct {
@@ -83,7 +85,7 @@ func (a *App) planCascade(ctx context.Context, targetCol map[string]any, targetI
 	targetCid := collectionID(cols[targetIdx])
 	for id := range targetIDs {
 		visited[targetCid+"#"+id] = true
-		levels[0] = append(levels[0], plannedCascadeRecord{colIdx: targetIdx, id: id})
+		levels[0] = append(levels[0], plannedCascadeRecord{colIdx: targetIdx, id: id, parentColIdx: -1})
 	}
 	queue := []cascadeWork{{colIdx: targetIdx, ids: targetIDs, depth: 0}}
 	maxDepth := 0
@@ -112,7 +114,12 @@ func (a *App) planCascade(ctx context.Context, targetCol map[string]any, targetI
 				}
 				visited[key] = true
 				depth := work.depth + 1
-				levels[depth] = append(levels[depth], plannedCascadeRecord{colIdx: j, id: recID})
+				levels[depth] = append(levels[depth], plannedCascadeRecord{
+					colIdx:       j,
+					id:           recID,
+					parentColIdx: work.colIdx,
+					parentIDs:    work.ids,
+				})
 				if depth > maxDepth {
 					maxDepth = depth
 				}
@@ -136,26 +143,45 @@ func (a *App) executeCascade(ctx context.Context, targetCol map[string]any, targ
 	if len(targetIDs) == 0 {
 		return nil
 	}
-	cols, levels, maxDepth, err := a.planCascade(ctx, targetCol, targetIDs)
-	if err != nil {
-		return err
-	}
-	for depth := maxDepth; depth >= 0; depth-- {
-		for _, planned := range levels[depth] {
-			deleted, err := a.deleteStoredRecord(ctx, &cols[planned.colIdx], planned.id)
-			if err != nil {
-				return err
-			}
-			if deleted == nil {
-				continue
-			}
-			a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
-			if collectionIsAuth(cols[planned.colIdx]) {
-				a.realtime.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
+	firstPass := true
+	for {
+		cols, levels, maxDepth, err := a.planCascade(ctx, targetCol, targetIDs)
+		if err != nil {
+			return err
+		}
+		if !firstPass && maxDepth == 0 {
+			return nil
+		}
+		startDepth := 1
+		if firstPass {
+			startDepth = 0
+		}
+		for depth := maxDepth; depth >= startDepth; depth-- {
+			for _, planned := range levels[depth] {
+				var check func(map[string]any) bool
+				if planned.parentColIdx >= 0 {
+					parentCol := cols[planned.parentColIdx]
+					fields := cascadeFieldsFor(cols[planned.colIdx], parentCol)
+					parentIDs := planned.parentIDs
+					check = func(rec map[string]any) bool {
+						return cascadeMatchesAny(rec, fields, parentIDs)
+					}
+				}
+				deleted, err := a.deleteStoredRecordChecked(ctx, &cols[planned.colIdx], planned.id, check)
+				if err != nil {
+					return err
+				}
+				if deleted == nil {
+					continue
+				}
+				a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
+				if collectionIsAuth(cols[planned.colIdx]) {
+					a.realtime.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
+				}
 			}
 		}
+		firstPass = false
 	}
-	return nil
 }
 
 // cascadeRelationDeletes deletes records whose cascadeDelete relation points
