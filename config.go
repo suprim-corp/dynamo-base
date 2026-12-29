@@ -38,9 +38,19 @@ func loadAPIConfig() (api.Config, error) {
 		maxBodyBytes = parsed
 	}
 
+	maxUploadBodyBytes := api.DefaultMaxUploadBodyBytes
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_MAX_UPLOAD_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return api.Config{}, fmt.Errorf("invalid DYNAMO_BASE_MAX_UPLOAD_BYTES %q: must be a positive integer", raw)
+		}
+		maxUploadBodyBytes = parsed
+	}
+
 	return api.NormalizeConfig(api.Config{
-		AllowedOrigins:   origins,
-		AllowCredentials: allowCredentials,
-		MaxBodyBytes:     maxBodyBytes,
+		AllowedOrigins:     origins,
+		AllowCredentials:   allowCredentials,
+		MaxBodyBytes:       maxBodyBytes,
+		MaxUploadBodyBytes: maxUploadBodyBytes,
 	})
 }

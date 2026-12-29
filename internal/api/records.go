@@ -37,13 +37,13 @@ func (s *Server) handleRecordCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := decodeBody(r)
+	body, uploads, err := s.decodeRecordBody(r, col)
 	if err != nil {
 		writeDecodeError(w, err, "Failed to read the submitted data.")
 		return
 	}
 	actor := s.actor(r)
-	rec, err := s.app.CreateRecord(r.Context(), col, body, actor, r.URL.Query())
+	rec, err := s.app.CreateRecordWithFiles(r.Context(), col, body, uploads, actor, r.URL.Query())
 	if err != nil {
 		s.handleError(w, r, err, "Failed to create record.")
 		return
@@ -56,13 +56,13 @@ func (s *Server) handleRecordUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := decodeBody(r)
+	body, uploads, err := s.decodeRecordBody(r, col)
 	if err != nil {
 		writeDecodeError(w, err, "Failed to read the submitted data.")
 		return
 	}
 	actor := s.actor(r)
-	rec, err := s.app.UpdateRecord(r.Context(), col, r.PathValue("id"), body, actor, r.URL.Query())
+	rec, err := s.app.UpdateRecordWithFiles(r.Context(), col, r.PathValue("id"), body, uploads, actor, r.URL.Query())
 	if err != nil {
 		s.handleError(w, r, err, "Failed to update record.")
 		return

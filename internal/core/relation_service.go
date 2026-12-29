@@ -89,6 +89,7 @@ func (a *App) cascadeRelationDeletes(ctx context.Context, targetCol map[string]a
 				}
 				continue
 			}
+			a.deleteRecordFiles(ctx, col, rec)
 			if collectionIsAuth(col) {
 				a.realtime.syncAuthRecord(col, "delete", rec)
 			}

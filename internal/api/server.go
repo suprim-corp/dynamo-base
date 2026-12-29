@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 )
 
@@ -66,6 +67,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/realtime", s.handleRealtimeConnect)
 	s.mux.HandleFunc("POST /api/realtime", s.handleRealtimeSubscribe)
+
+	s.mux.HandleFunc("POST /api/files/token", s.handleFileToken)
+	s.mux.HandleFunc("GET /api/files/{collection}/{recordId}/{filename}", s.handleFileDownload)
 }
 
 type apiError struct {
@@ -117,6 +121,10 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 	}
 
 	switch {
+	case errors.Is(err, blobstore.ErrNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "File storage is not configured.", nil)
+	case errors.Is(err, blobstore.ErrNotFound):
+		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
 	case errors.Is(err, core.ErrForbidden):
 		writeError(w, http.StatusForbidden, "Only superusers can perform this action.", nil)
 	case errors.Is(err, core.ErrNotFound):

@@ -315,8 +315,18 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 			"collection": "Collection is referenced by a relation field in " + collectionName(refs[0]) + ".",
 		}}
 	}
+	var fileRecords []map[string]any
+	if a.blobs != nil && collectionHasFileFields(col) {
+		fileRecords, err = a.st.ListRecords(ctx, collectionID(col))
+		if err != nil {
+			return err
+		}
+	}
 	if err := a.st.DeleteCollection(ctx, collectionID(col), collectionName(col)); err != nil {
 		return err
+	}
+	for _, rec := range fileRecords {
+		a.deleteRecordFiles(ctx, col, rec)
 	}
 	a.realtime.resetAuthForCollection(collectionID(col))
 	return nil
@@ -337,6 +347,9 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	}
 	if err := a.st.DeleteRecords(ctx, collectionID(col)); err != nil {
 		return err
+	}
+	for _, rec := range records {
+		a.deleteRecordFiles(ctx, col, rec)
 	}
 	if collectionIsAuth(col) {
 		a.realtime.resetAuthForCollection(collectionID(col))

@@ -12,15 +12,17 @@ import (
 	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
+	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
 type testEnv struct {
-	t    *testing.T
-	app  *core.App
-	base string
+	t     *testing.T
+	app   *core.App
+	base  string
+	blobs *blobstore.Memory
 }
 
 func randomSuffix() string {
@@ -56,6 +58,8 @@ func newEnvWithConfig(t *testing.T, cfg api.Config) *testEnv {
 		t.Fatalf("NewDynamo: %v", err)
 	}
 	app := core.New(d)
+	blobs := blobstore.NewMemory()
+	app.SetBlobStore(blobs)
 	consumer, err := realtime.NewConsumer(ctx, d, app.PublishRecordChange,
 		realtime.WithPollInterval(25*time.Millisecond))
 	if err != nil {
@@ -78,7 +82,7 @@ func newEnvWithConfig(t *testing.T, cfg api.Config) *testEnv {
 		cancel()
 		<-consumerDone
 	})
-	return &testEnv{t: t, app: app, base: srv.URL}
+	return &testEnv{t: t, app: app, base: srv.URL, blobs: blobs}
 }
 
 func (e *testEnv) do(method, path, token string, body any) (int, map[string]any) {
