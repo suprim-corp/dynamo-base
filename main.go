@@ -82,6 +82,11 @@ func runServe(args []string) error {
 		return err
 	}
 
+	apiCfg, err := loadAPIConfig()
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -101,10 +106,17 @@ func runServe(args []string) error {
 		}
 	}()
 
+	handler, err := api.NewWithConfig(app, apiCfg)
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr:              *httpAddr,
-		Handler:           api.New(app),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},

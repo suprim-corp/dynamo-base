@@ -78,7 +78,7 @@ func (s *Server) handleRealtimeConnect(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRealtimeSubscribe(w http.ResponseWriter, r *http.Request) {
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read the submitted data.", nil)
+		writeDecodeError(w, err, "Failed to read the submitted data.")
 		return
 	}
 	clientID, _ := body["clientId"].(string)

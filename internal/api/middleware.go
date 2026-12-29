@@ -1,0 +1,144 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+)
+
+var (
+	corsAllowedMethods = []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodOptions,
+	}
+	corsAllowedHeaders = []string{
+		"Accept",
+		"Authorization",
+		"Cache-Control",
+		"Content-Type",
+		"Pragma",
+		"Range",
+		"X-Requested-With",
+	}
+)
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func bodyLimitMiddleware(cfg Config, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.ContentLength > cfg.MaxBodyBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxBodyBytes)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func corsMiddleware(cfg Config, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addVary(w.Header(), "Origin")
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		normalized, err := normalizeOrigin(origin)
+		if err != nil || !(sameOrigin(r, normalized) || cfg.originAllowed(normalized)) {
+			writeError(w, http.StatusForbidden, "Origin is not allowed.", nil)
+			return
+		}
+
+		if cfg.hasWildcard() && !cfg.AllowCredentials {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		}
+		if cfg.AllowCredentials {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, ETag")
+
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			handlePreflight(w, r, cfg)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func handlePreflight(w http.ResponseWriter, r *http.Request, cfg Config) {
+	h := w.Header()
+	addVary(h, "Access-Control-Request-Method")
+	addVary(h, "Access-Control-Request-Headers")
+
+	method := strings.ToUpper(strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")))
+	if !containsFold(corsAllowedMethods, method) {
+		writeError(w, http.StatusForbidden, "CORS method is not allowed.", nil)
+		return
+	}
+	for _, raw := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
+		header := strings.TrimSpace(raw)
+		if header != "" && !containsFold(corsAllowedHeaders, header) {
+			writeError(w, http.StatusForbidden, "CORS header is not allowed.", nil)
+			return
+		}
+	}
+
+	h.Set("Access-Control-Allow-Methods", strings.Join(corsAllowedMethods, ", "))
+	h.Set("Access-Control-Allow-Headers", strings.Join(corsAllowedHeaders, ", "))
+	h.Set("Access-Control-Max-Age", "600")
+	if cfg.AllowCredentials {
+		h.Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func sameOrigin(r *http.Request, origin string) bool {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.EqualFold(origin, scheme+"://"+r.Host)
+}
+
+func addVary(h http.Header, value string) {
+	for _, existing := range h.Values("Vary") {
+		for _, item := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(item), value) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", value)
+}
+
+func containsFold(values []string, target string) bool {
+	for _, value := range values {
+		if strings.EqualFold(value, target) {
+			return true
+		}
+	}
+	return false
+}

@@ -39,7 +39,7 @@ func (s *Server) handleRecordCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read the submitted data.", nil)
+		writeDecodeError(w, err, "Failed to read the submitted data.")
 		return
 	}
 	actor := s.actor(r)
@@ -58,7 +58,7 @@ func (s *Server) handleRecordUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := decodeBody(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read the submitted data.", nil)
+		writeDecodeError(w, err, "Failed to read the submitted data.")
 		return
 	}
 	actor := s.actor(r)

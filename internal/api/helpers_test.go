@@ -36,6 +36,11 @@ func randomSuffix() string {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newEnvWithConfig(t, api.Config{})
+}
+
+func newEnvWithConfig(t *testing.T, cfg api.Config) *testEnv {
+	t.Helper()
 	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
 	if endpoint == "" {
 		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping API integration test")
@@ -62,7 +67,12 @@ func newEnv(t *testing.T) *testEnv {
 		defer close(consumerDone)
 		_ = consumer.Run(ctx)
 	}()
-	srv := httptest.NewServer(api.New(app))
+	handler, err := api.NewWithConfig(app, cfg)
+	if err != nil {
+		cancel()
+		t.Fatalf("NewWithConfig: %v", err)
+	}
+	srv := httptest.NewServer(handler)
 	t.Cleanup(func() {
 		srv.Close()
 		cancel()
