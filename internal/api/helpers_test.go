@@ -13,6 +13,7 @@ import (
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/realtime"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
@@ -39,17 +40,34 @@ func newEnv(t *testing.T) *testEnv {
 	if endpoint == "" {
 		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping API integration test")
 	}
-	d, err := store.NewDynamo(context.Background(), store.DynamoConfig{
+	ctx, cancel := context.WithCancel(context.Background())
+	d, err := store.NewDynamo(ctx, store.DynamoConfig{
 		Table:    "dynamo_base_api_" + randomSuffix(),
 		Region:   "us-east-1",
 		Endpoint: endpoint,
 	})
 	if err != nil {
+		cancel()
 		t.Fatalf("NewDynamo: %v", err)
 	}
 	app := core.New(d)
+	consumer, err := realtime.NewConsumer(ctx, d, app.PublishRecordChange,
+		realtime.WithPollInterval(25*time.Millisecond))
+	if err != nil {
+		cancel()
+		t.Fatalf("NewConsumer: %v", err)
+	}
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		_ = consumer.Run(ctx)
+	}()
 	srv := httptest.NewServer(api.New(app))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		srv.Close()
+		cancel()
+		<-consumerDone
+	})
 	return &testEnv{t: t, app: app, base: srv.URL}
 }
 

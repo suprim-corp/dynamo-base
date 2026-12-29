@@ -70,12 +70,18 @@ func (a *Actor) AuthMap() map[string]any {
 
 // App is the service layer shared by HTTP handlers and the CLI.
 type App struct {
-	st store.Store
+	st       store.Store
+	realtime *RealtimeBroker
 }
 
 // New creates an App backed by the provided store.
 func New(st store.Store) *App {
-	return &App{st: st}
+	return &App{st: st, realtime: newRealtimeBroker()}
+}
+
+// Realtime returns the in-process realtime subscription broker.
+func (a *App) Realtime() *RealtimeBroker {
+	return a.realtime
 }
 
 // ListResult is the PocketBase search response shape.

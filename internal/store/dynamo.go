@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 )
 
 const (
@@ -45,8 +46,9 @@ type DynamoConfig struct {
 //
 // Index items carry no GSI attributes; cleanup scans the base table by pk.
 type Dynamo struct {
-	table  string
-	client *dynamodb.Client
+	table        string
+	client       *dynamodb.Client
+	streamClient *dynamodbstreams.Client
 }
 
 // NewDynamo constructs the client and ensures the backing table exists.
@@ -83,8 +85,13 @@ func NewDynamo(ctx context.Context, cfg DynamoConfig) (*Dynamo, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 	})
+	streamClient := dynamodbstreams.NewFromConfig(awsCfg, func(o *dynamodbstreams.Options) {
+		if cfg.Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+	})
 
-	d := &Dynamo{table: cfg.Table, client: client}
+	d := &Dynamo{table: cfg.Table, client: client, streamClient: streamClient}
 	if err := d.EnsureTable(ctx); err != nil {
 		return nil, err
 	}
@@ -97,7 +104,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		TableName: aws.String(d.table),
 	})
 	if err == nil {
-		return nil
+		return d.ensureStream(ctx)
 	}
 	var notFound *types.ResourceNotFoundException
 	if !errors.As(err, &notFound) {
@@ -131,6 +138,10 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		KeySchema:              keySchema,
 		GlobalSecondaryIndexes: gsis,
 		BillingMode:            types.BillingModePayPerRequest,
+		StreamSpecification: &types.StreamSpecification{
+			StreamEnabled:  aws.Bool(true),
+			StreamViewType: types.StreamViewTypeNewAndOldImages,
+		},
 	})
 	if err != nil {
 		var inUse *types.ResourceInUseException
@@ -145,7 +156,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 			TableName: aws.String(d.table),
 		})
 		if derr == nil && out.Table != nil && out.Table.TableStatus == types.TableStatusActive {
-			return nil
+			return d.ensureStream(ctx)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("table %q did not become active in time", d.table)

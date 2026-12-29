@@ -14,6 +14,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.21 h1:UDxmzvCjLaTlXwR2xED18E1lNQ6
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.21/go.mod h1:g3jhyKTKqMWo63cCaNuYgjhOi6JP/YUD73dB/C+tfsE=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.4 h1:Z2gt4NKPoHw7b+XYtJlO3YFjgdnSqr+nxIohYjm9Woc=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.4/go.mod h1:av3EI/qrhWaq+T/7KcCt13fjEajdDVA3+KPv/fCxfIE=
+github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.50.4 h1:ZtP5FlNlfxlTD2s1nzIkrf+a94giePKo4P4FFji7xw0=
+github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.50.4/go.mod h1:9BlHpcHpD7nZITUXOGZZe8X51sJSRAiuU7RcH3/35kg=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.33 h1:sPSsDkI3sJxk2u3lWSEjy6mw5SrMqGRiqbRpmMkrYqo=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.33/go.mod h1:24yxGt+nd18jR99/rKh3pu25wZguyF4zxLHjQxdYg8I=
 github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.21 h1:oeqnVvmbS0xL80f86AHmyOnZAdFS7+OiVfQp7sHiKLY=

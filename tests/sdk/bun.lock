@@ -4,12 +4,19 @@
   "workspaces": {
     "": {
       "name": "dynamo-base-sdk-tests",
+      "dependencies": {
+        "eventsource": "^5.1.9",
+      },
       "devDependencies": {
         "pocketbase": "^0.30.0",
       },
     },
   },
   "packages": {
+    "eventsource": ["eventsource@5.1.9", "", { "dependencies": { "eventsource-parser": "^4.1.4" } }, "sha512-yj9jiRHXwXZ97lgMki9w+yNctc9ijjDJHOBHCBSDQwPCE8CgXVG41tsiyxoiVl6P75CZymTTPGdGiUK8yfha5A=="],
+
+    "eventsource-parser": ["eventsource-parser@4.1.4", "", {}, "sha512-oBat9MkUJyVGLgg5EKCanCi0biP4cLLVkTHJz5hkvbjNeaYsGrg7avIlq1s0HzK8CvQgmWIjUzD5rG6JvleTIQ=="],
+
     "pocketbase": ["pocketbase@0.30.0", "", {}, "sha512-jmNY/uR2OnadUGJlI5ToTa6IB/vWuWV3PJTPl8xFcMI73zk79q1xmvYvOVrQqKjUNcwRm+gOxgL/HSixtm2uZw=="],
   }
 }

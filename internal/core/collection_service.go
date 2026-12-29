@@ -190,6 +190,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 		return nil, err
 	}
 
+	oldAuthSecret := authTokenSecret(existing)
 	desiredSpecs := indexedFieldSpecs(merged)
 	desiredSig := indexSignature(merged)
 	pendingBuild := strVal(existing, "indexBuildGen") != ""
@@ -207,6 +208,9 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 			}
 			return nil, indexValidationError(err)
 		}
+		if collectionIsAuth(ready) && authTokenSecret(ready) != oldAuthSecret {
+			a.realtime.resetAuthForCollection(collectionID(ready))
+		}
 		return presentCollection(ready), nil
 	}
 
@@ -215,6 +219,9 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 			return nil, &ValidationError{Fields: map[string]string{"name": "The collection name is already in use."}}
 		}
 		return nil, err
+	}
+	if collectionIsAuth(merged) && authTokenSecret(merged) != oldAuthSecret {
+		a.realtime.resetAuthForCollection(collectionID(merged))
 	}
 	return presentCollection(merged), nil
 }
@@ -271,6 +278,13 @@ func (a *App) ReindexCollection(ctx context.Context, idOrName string) (int, erro
 	return count, err
 }
 
+func authTokenSecret(col map[string]any) string {
+	if at, ok := col["authToken"].(map[string]any); ok {
+		return strVal(at, "secret")
+	}
+	return ""
+}
+
 func indexValidationError(err error) error {
 	if errors.Is(err, store.ErrIndexValueTooLarge) || errors.Is(err, store.ErrUnsupportedIndexValue) {
 		return &ValidationError{Fields: map[string]string{"fields": "Cannot index existing records: " + err.Error()}}
@@ -286,7 +300,11 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 	if boolVal(col, "system") {
 		return ErrForbidden
 	}
-	return a.st.DeleteCollection(ctx, collectionID(col), collectionName(col))
+	if err := a.st.DeleteCollection(ctx, collectionID(col), collectionName(col)); err != nil {
+		return err
+	}
+	a.realtime.resetAuthForCollection(collectionID(col))
+	return nil
 }
 
 func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
@@ -294,5 +312,11 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err != nil {
 		return err
 	}
-	return a.st.DeleteRecords(ctx, collectionID(col))
+	if err := a.st.DeleteRecords(ctx, collectionID(col)); err != nil {
+		return err
+	}
+	if collectionIsAuth(col) {
+		a.realtime.resetAuthForCollection(collectionID(col))
+	}
+	return nil
 }

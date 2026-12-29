@@ -89,6 +89,7 @@ func (a *App) UpsertSuperuser(ctx context.Context, email, password string) (map[
 		if err := a.st.PutRecord(ctx, collectionID(col), existing, rec, recordIndexState(col)); err != nil {
 			return nil, err
 		}
+		a.realtime.syncAuthRecord(col, "update", rec)
 		return presentRecord(col, rec, nil, true), nil
 	}
 

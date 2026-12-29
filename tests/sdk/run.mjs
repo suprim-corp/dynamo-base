@@ -2,9 +2,15 @@
 // Usage: DYNAMO_BASE_URL=http://127.0.0.1:8090 \
 //        POCKETBASE_SUPERUSER_EMAIL=... POCKETBASE_SUPERUSER_PASSWORD=... \
 //        bun tests/sdk/run.mjs   (or node tests/sdk/run.mjs)
+import { EventSource } from "eventsource"
 import { assert, client, isClientError, step, totalSteps } from "./harness.mjs"
 import { runAuthFlow } from "./auth-flow.mjs"
 import { runIndexFlow } from "./index-flow.mjs"
+import { runRealtimeFlow } from "./realtime-flow.mjs"
+
+if (typeof globalThis.EventSource === "undefined") {
+  globalThis.EventSource = EventSource
+}
 
 const baseUrl = process.env.DYNAMO_BASE_URL
 const adminEmail = process.env.POCKETBASE_SUPERUSER_EMAIL
@@ -176,6 +182,7 @@ await step("superuser delete removes the record", async () => {
 
 await runAuthFlow(pb, baseUrl)
 await runIndexFlow(pb, baseUrl)
+await runRealtimeFlow(pb, baseUrl)
 
 console.log(`ALL ${totalSteps()} POCKETBASE SDK STEPS PASSED`)
 process.exit(0)

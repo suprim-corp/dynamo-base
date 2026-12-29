@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/realtime"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
@@ -30,6 +32,7 @@ Environment:
   DYNAMO_BASE_ENDPOINT  custom DynamoDB endpoint (e.g. http://localhost:8001)
   AWS_ACCESS_KEY_ID     AWS credentials (or any other SDK default source)
   AWS_SECRET_ACCESS_KEY
+  DYNAMO_BASE_STREAM_INSTANCE_ID  checkpoint scope for multi-instance realtime (default "default")
 `
 
 func main() {
@@ -87,11 +90,24 @@ func runServe(args []string) error {
 		return err
 	}
 	app := core.New(st)
+	consumer, err := realtime.NewConsumer(ctx, st, app.PublishRecordChange,
+		realtime.WithInstanceID(os.Getenv("DYNAMO_BASE_STREAM_INSTANCE_ID")))
+	if err != nil {
+		return fmt.Errorf("initialize realtime consumer: %w", err)
+	}
+	go func() {
+		if err := consumer.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("[realtime] consumer stopped: %v", err)
+		}
+	}()
 
 	srv := &http.Server{
 		Addr:              *httpAddr,
 		Handler:           api.New(app),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return ctx
+		},
 	}
 
 	go func() {

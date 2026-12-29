@@ -151,6 +151,9 @@ func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, b
 		}
 		switch {
 		case err == nil:
+			if collectionIsAuth(col) {
+				a.realtime.syncAuthRecord(col, "update", rec)
+			}
 			return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
 		case errors.Is(err, store.ErrIndexValueTooLarge), errors.Is(err, store.ErrUnsupportedIndexValue):
 			return nil, indexValidationError(err)
@@ -193,6 +196,9 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 		}
 		if errors.Is(err, store.ErrIndexValueTooLarge) || errors.Is(err, store.ErrUnsupportedIndexValue) {
 			return indexValidationError(err)
+		}
+		if err == nil && collectionIsAuth(col) {
+			a.realtime.syncAuthRecord(col, "delete", existing)
 		}
 		return err
 	}
