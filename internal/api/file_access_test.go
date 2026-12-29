@@ -41,11 +41,11 @@ func TestProtectedFileTokenAndViewRule(t *testing.T) {
 	if fileToken == "" {
 		t.Fatalf("missing file token: %v", tokenResp)
 	}
-	if status, _, _ := e.getFile("/api/files/"+colID+"/"+recID+"/"+secret, ""); status != http.StatusNotFound {
-		t.Fatalf("protected file without token status = %d, want 404", status)
+	if status, _, data := e.getFile("/api/files/"+colID+"/"+recID+"/"+secret, ""); status != http.StatusOK || string(data) != "top secret" {
+		t.Fatalf("protected public-rule file without token = %d %q", status, data)
 	}
-	if status, _, _ := e.getFile("/api/files/"+colID+"/"+recID+"/"+secret+"?token=invalid", ""); status != http.StatusNotFound {
-		t.Fatalf("protected file bad token status = %d, want 404", status)
+	if status, _, data := e.getFile("/api/files/"+colID+"/"+recID+"/"+secret+"?token=invalid", ""); status != http.StatusOK || string(data) != "top secret" {
+		t.Fatalf("protected public-rule file bad token = %d %q", status, data)
 	}
 	if status, _, data := e.getFile("/api/files/"+colID+"/"+recID+"/"+secret+"?token="+fileToken, ""); status != http.StatusOK || string(data) != "top secret" {
 		t.Fatalf("protected file with token = %d %q", status, data)
@@ -67,19 +67,47 @@ func TestProtectedFileTokenAndViewRule(t *testing.T) {
 		t.Fatalf("private collection create = %d %v", status, privateCol)
 	}
 	privateColID, _ := privateCol["id"].(string)
-	status, privateRec := e.doMultipart(http.MethodPost, "/api/collections/private_docs/records", su, map[string][]string{"title": {"Private"}}, []multipartFile{
+	status, publicRec := e.doMultipart(http.MethodPost, "/api/collections/private_docs/records", su, map[string][]string{"title": {"PublicFile"}}, []multipartFile{
+		{Field: "attachment", Name: "public.txt", Data: []byte("public")},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("public file record create = %d %v", status, publicRec)
+	}
+	publicID, _ := publicRec["id"].(string)
+	attachment := fileFieldNames(publicRec, "attachment")[0]
+	if status, _, data := e.getFile("/api/files/"+privateColID+"/"+publicID+"/"+attachment, ""); status != http.StatusOK || string(data) != "public" {
+		t.Fatalf("non-protected file public URL = %d %q", status, data)
+	}
+
+	status, protectedCol := e.do("POST", "/api/collections", su, map[string]any{
+		"name": "protected_only",
+		"type": "base",
+		"fields": []any{
+			map[string]any{"name": "title", "type": "text"},
+			map[string]any{"name": "attachment", "type": "file", "maxSelect": 1, "maxSize": 1024, "protected": true},
+		},
+		"viewRule": nil,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("protected collection create = %d %v", status, protectedCol)
+	}
+	protectedColID, _ := protectedCol["id"].(string)
+	status, protectedRec := e.doMultipart(http.MethodPost, "/api/collections/protected_only/records", su, map[string][]string{"title": {"Protected"}}, []multipartFile{
 		{Field: "attachment", Name: "private.txt", Data: []byte("private")},
 	})
 	if status != http.StatusOK {
-		t.Fatalf("private record create = %d %v", status, privateRec)
+		t.Fatalf("protected record create = %d %v", status, protectedRec)
 	}
-	privateID, _ := privateRec["id"].(string)
-	attachment := fileFieldNames(privateRec, "attachment")[0]
-	if status, _, _ := e.getFile("/api/files/"+privateColID+"/"+privateID+"/"+attachment, ""); status != http.StatusNotFound {
-		t.Fatalf("guest private file status = %d, want 404", status)
+	protectedID, _ := protectedRec["id"].(string)
+	protectedFile := fileFieldNames(protectedRec, "attachment")[0]
+	if status, _, _ := e.getFile("/api/files/"+protectedColID+"/"+protectedID+"/"+protectedFile, ""); status != http.StatusNotFound {
+		t.Fatalf("guest protected private file status = %d, want 404", status)
 	}
-	if status, _, data := e.getFile("/api/files/"+privateColID+"/"+privateID+"/"+attachment, su); status != http.StatusOK || string(data) != "private" {
-		t.Fatalf("superuser private file = %d %q", status, data)
+	if status, _, _ := e.getFile("/api/files/"+protectedColID+"/"+protectedID+"/"+protectedFile+"?token=invalid", ""); status != http.StatusNotFound {
+		t.Fatalf("bad-token protected private file status = %d, want 404", status)
+	}
+	if status, _, data := e.getFile("/api/files/"+protectedColID+"/"+protectedID+"/"+protectedFile+"?token="+fileToken, ""); status != http.StatusOK || string(data) != "private" {
+		t.Fatalf("token protected private file = %d %q", status, data)
 	}
 }
 

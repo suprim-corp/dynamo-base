@@ -27,4 +27,5 @@ type Store interface {
 	Put(ctx context.Context, key string, data []byte, contentType string) error
 	Open(ctx context.Context, key string) (*Object, error)
 	Delete(ctx context.Context, key string) error
+	DeletePrefix(ctx context.Context, prefix string) error
 }

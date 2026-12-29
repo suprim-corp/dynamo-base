@@ -109,6 +109,41 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func (s *S3) DeletePrefix(ctx context.Context, prefix string) error {
+	var token *string
+	for {
+		out, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(s.bucket),
+			Prefix:            aws.String(prefix),
+			ContinuationToken: token,
+		})
+		if err != nil {
+			if isS3NotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("list S3 prefix %q: %w", prefix, err)
+		}
+		for start := 0; start < len(out.Contents); start += 1000 {
+			end := min(start+1000, len(out.Contents))
+			ids := make([]s3types.ObjectIdentifier, 0, end-start)
+			for _, object := range out.Contents[start:end] {
+				ids = append(ids, s3types.ObjectIdentifier{Key: object.Key})
+			}
+			_, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+				Bucket: aws.String(s.bucket),
+				Delete: &s3types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+			})
+			if err != nil && !isS3NotFound(err) {
+				return fmt.Errorf("delete S3 prefix %q: %w", prefix, err)
+			}
+		}
+		if !aws.ToBool(out.IsTruncated) {
+			return nil
+		}
+		token = out.NextContinuationToken
+	}
+}
+
 func isS3NotFound(err error) bool {
 	var noKey *s3types.NoSuchKey
 	if errors.As(err, &noKey) {

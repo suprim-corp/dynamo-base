@@ -8,7 +8,10 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
-const maxIndexStateRetries = 3
+const (
+	maxIndexStateRetries  = 3
+	maxRecordWriteRetries = 5
+)
 
 func ruleAllows(rule *string, super bool, fctx *filter.Context) (bool, error) {
 	if super {
@@ -76,7 +79,7 @@ func (a *App) UpdateRecordWithFiles(ctx context.Context, col map[string]any, id 
 
 func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, actor *Actor) error {
 	for attempt := 0; ; attempt++ {
-		existing, err := a.st.GetRecord(ctx, collectionID(col), id)
+		existing, rev, err := a.st.GetRecordWithRev(ctx, collectionID(col), id)
 		if err != nil {
 			return err
 		}
@@ -95,7 +98,10 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			}
 		}
 
-		err = a.st.DeleteRecord(ctx, collectionID(col), id, existing, recordIndexState(col))
+		err = a.st.DeleteRecordIfRev(ctx, collectionID(col), id, existing, recordIndexState(col), rev)
+		if errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries {
+			continue
+		}
 		if errors.Is(err, store.ErrIndexStateChanged) && attempt < maxIndexStateRetries {
 			col, err = a.refreshCollection(ctx, col)
 			if err != nil {

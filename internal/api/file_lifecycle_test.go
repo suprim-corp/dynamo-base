@@ -24,6 +24,18 @@ func TestFileUpdateDeleteCleanupAndRollback(t *testing.T) {
 	oldAvatar := fileFieldNames(rec, "avatar")[0]
 	oldPhotos := fileFieldNames(rec, "photos")
 
+	// An unchosen browser file input arrives as filename="" and must not
+	// clear the existing field or delete its object.
+	status, unchanged := e.doMultipart(http.MethodPatch, recPath+"/"+recID, "", map[string][]string{"title": {"Renamed"}}, []multipartFile{
+		{Field: "avatar", Name: "", Data: nil},
+	})
+	if status != http.StatusOK || fileFieldNames(unchanged, "avatar")[0] != oldAvatar || e.blobs.Len() != 3 {
+		t.Fatalf("empty filename patch changed files: status=%d rec=%v blobs=%d", status, unchanged, e.blobs.Len())
+	}
+	if status, _, data := e.getFile("/api/files/"+colID+"/"+recID+"/"+oldAvatar, ""); status != http.StatusOK || string(data) != "old avatar" {
+		t.Fatalf("avatar after empty filename patch = %d %q", status, data)
+	}
+
 	status, updated := e.doMultipart(http.MethodPatch, recPath+"/"+recID, "", nil, []multipartFile{
 		{Field: "avatar", Name: "new.txt", Data: []byte("new avatar")},
 	})
@@ -104,5 +116,36 @@ func TestFileUpdateDeleteCleanupAndRollback(t *testing.T) {
 	}
 	if e.blobs.Len() != 0 {
 		t.Fatalf("blobs after collection delete = %d, want 0", e.blobs.Len())
+	}
+}
+
+func TestRemovingFileFieldDeletesObjects(t *testing.T) {
+	e := newEnv(t)
+	su := e.loginSuperuser()
+	col := e.createFileCollection(su)
+	colID, _ := col["id"].(string)
+	status, rec := e.doMultipart(http.MethodPost, "/api/collections/documents/records", "", map[string][]string{"title": {"Schema"}}, []multipartFile{
+		{Field: "avatar", Name: "old.txt", Data: []byte("old")},
+		{Field: "photos", Name: "p.txt", Data: []byte("photo")},
+	})
+	if status != http.StatusOK || e.blobs.Len() != 2 {
+		t.Fatalf("create file record = %d blobs=%d", status, e.blobs.Len())
+	}
+	recID, _ := rec["id"].(string)
+	avatar := fileFieldNames(rec, "avatar")[0]
+	status, out := e.do(http.MethodPatch, "/api/collections/documents", su, map[string]any{
+		"fields": []any{
+			map[string]any{"name": "title", "type": "text", "required": true},
+			map[string]any{"name": "photo", "type": "file", "maxSelect": 1, "maxSize": 1024},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("remove file fields = %d %v", status, out)
+	}
+	if e.blobs.Len() != 0 {
+		t.Fatalf("removed file fields left %d objects", e.blobs.Len())
+	}
+	if status, _, _ := e.getFile("/api/files/"+colID+"/"+recID+"/"+avatar, ""); status != http.StatusNotFound {
+		t.Fatalf("removed field file status = %d, want 404", status)
 	}
 }

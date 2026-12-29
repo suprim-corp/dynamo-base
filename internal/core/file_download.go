@@ -31,13 +31,15 @@ func (a *App) FileFieldForFilename(col, rec map[string]any, filename string) (Fi
 	return FieldDef{}, false
 }
 
-// CanAccessFile checks the target collection's viewRule for the request actor.
+// CanAccessFile checks the target collection's viewRule for protected file
+// fields. Non-protected files follow PocketBase semantics and are publicly
+// accessible by their generated URL.
 func (a *App) CanAccessFile(ctx context.Context, col, rec map[string]any, field FieldDef, actor *Actor) (bool, error) {
-	if actor.IsSuper() {
+	if !field.Protected {
 		return true, nil
 	}
-	if field.Protected && actor == nil {
-		return false, nil
+	if actor.IsSuper() {
+		return true, nil
 	}
 	rule := collectionRule(col, "viewRule")
 	if rule == nil {

@@ -6,8 +6,12 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 )
 
+func collectionFilesPrefix(collectionID string) string {
+	return "collections/" + collectionID + "/"
+}
+
 func fileObjectKey(collectionID, recordID, filename string) string {
-	return "collections/" + collectionID + "/" + recordID + "/" + filename
+	return collectionFilesPrefix(collectionID) + recordID + "/" + filename
 }
 
 func collectionHasFileFields(col map[string]any) bool {

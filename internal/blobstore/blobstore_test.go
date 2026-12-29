@@ -34,6 +34,15 @@ func TestMemoryBlobStoreLifecycle(t *testing.T) {
 	if store.Len() != 0 {
 		t.Fatalf("len after delete = %d", store.Len())
 	}
+	_ = store.Put(ctx, "p/one", []byte("1"), "text/plain")
+	_ = store.Put(ctx, "p/two", []byte("2"), "text/plain")
+	_ = store.Put(ctx, "other/three", []byte("3"), "text/plain")
+	if err := store.DeletePrefix(ctx, "p/"); err != nil {
+		t.Fatal(err)
+	}
+	if store.Len() != 1 || store.Keys()[0] != "other/three" {
+		t.Fatalf("delete prefix left keys %v", store.Keys())
+	}
 }
 
 func TestNewS3RequiresBucket(t *testing.T) {

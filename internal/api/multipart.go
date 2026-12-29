@@ -48,7 +48,20 @@ func decodeMultipartRecord(r *http.Request, col map[string]any) (map[string]any,
 		}
 		base, modifier := splitFormFieldKey(name)
 		field, known := fields[base]
-		if filename := part.FileName(); filename != "" {
+		_, dispParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		rawFilename, hasFilename := dispParams["filename"]
+		if hasFilename && rawFilename == "" {
+			// Browsers submit an unchosen file input as a part with an empty
+			// filename parameter. Treat it as a no-op instead of clearing the
+			// field (an explicit empty text part still clears it).
+			_ = part.Close()
+			continue
+		}
+		if hasFilename && rawFilename != "" {
+			filename := part.FileName()
+			if filename == "" {
+				filename = rawFilename
+			}
 			if !known || field.Type != "file" {
 				_ = part.Close()
 				return nil, nil, validationError(name, "Unknown or invalid field.")

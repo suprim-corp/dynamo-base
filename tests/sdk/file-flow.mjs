@@ -59,7 +59,8 @@ export async function runFileFlow(adminPb, baseUrl) {
 
     const secretUrl = adminPb.files.getURL(record, record.secret)
     const noToken = await fetch(secretUrl)
-    assert.equal(noToken.status, 404)
+    assert.equal(noToken.status, 200)
+    assert.equal(await noToken.text(), "top secret")
 
     const fileToken = await adminPb.files.getToken()
     assert.equal(typeof fileToken, "string")

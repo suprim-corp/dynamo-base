@@ -127,6 +127,8 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
 	case errors.Is(err, core.ErrForbidden):
 		writeError(w, http.StatusForbidden, "Only superusers can perform this action.", nil)
+	case errors.Is(err, core.ErrRecordModified):
+		writeError(w, http.StatusConflict, "The record was modified concurrently. Retry the request.", nil)
 	case errors.Is(err, core.ErrNotFound):
 		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
 	case errors.Is(err, core.ErrAuth):

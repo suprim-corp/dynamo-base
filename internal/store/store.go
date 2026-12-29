@@ -11,6 +11,7 @@ var (
 	ErrConflict          = errors.New("conflict")
 	ErrInvalidCursor     = errors.New("invalid cursor")
 	ErrIndexStateChanged = errors.New("collection index state changed")
+	ErrRecordModified    = errors.New("record modified concurrently")
 )
 
 // QueryMode selects how QueryRecords reads candidate records.
@@ -97,11 +98,15 @@ type Store interface {
 	ListCollections(ctx context.Context) ([]map[string]any, error)
 
 	GetRecord(ctx context.Context, collectionID, recordID string) (map[string]any, error)
+	GetRecordWithRev(ctx context.Context, collectionID, recordID string) (map[string]any, string, error)
 	GetRecords(ctx context.Context, collectionID string, ids []string) (map[string]map[string]any, error)
 	CreateRecord(ctx context.Context, collectionID string, rec map[string]any, index RecordIndex) error
 	PutRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex) error
+	PutRecordIfRev(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex, expectedRev string) error
 	DeleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex) error
+	DeleteRecordIfRev(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex, expectedRev string) error
 	ListRecords(ctx context.Context, collectionID string) ([]map[string]any, error)
+	ListRecordsConsistent(ctx context.Context, collectionID string) ([]map[string]any, error)
 	DeleteRecords(ctx context.Context, collectionID string) error
 
 	QueryRecords(ctx context.Context, q RecordQuery) (CandidateBatch, error)

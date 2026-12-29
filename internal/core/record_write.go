@@ -77,7 +77,7 @@ func (a *App) createRecord(ctx context.Context, col map[string]any, body map[str
 
 func (a *App) updateRecord(ctx context.Context, col map[string]any, id string, body map[string]any, uploads []FileUpload, actor *Actor, q map[string][]string) (map[string]any, error) {
 	for attempt := 0; ; attempt++ {
-		existing, err := a.st.GetRecord(ctx, collectionID(col), id)
+		existing, rev, err := a.st.GetRecordWithRev(ctx, collectionID(col), id)
 		if err != nil {
 			return nil, err
 		}
@@ -112,9 +112,12 @@ func (a *App) updateRecord(ctx context.Context, col map[string]any, id string, b
 		if err != nil {
 			return nil, err
 		}
-		err = a.st.PutRecord(ctx, collectionID(col), existing, rec, recordIndexState(col))
+		err = a.st.PutRecordIfRev(ctx, collectionID(col), existing, rec, recordIndexState(col), rev)
 		if err != nil {
 			a.deleteObjectKeys(ctx, uploaded)
+			if errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries {
+				continue
+			}
 			if errors.Is(err, store.ErrIndexStateChanged) && attempt < maxIndexStateRetries {
 				col, err = a.refreshCollection(ctx, col)
 				if err != nil {

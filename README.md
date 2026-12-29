@@ -333,25 +333,33 @@ existing names), `field+` append, `+field` prepend and `field-` subtract
 modifiers. The server validates file count, per-file size, MIME sniffed from
 content and schema options, uploads objects before writing DynamoDB, deletes
 newly uploaded objects if the record write fails, and deletes objects replaced
-or removed by a successful update. Record deletion, cascade deletion,
-truncation and collection deletion remove their file objects best-effort.
+or removed by a successful update. Removing, renaming or retyping a file field
+cleans up its objects during the collection update, and record deletion, cascade
+deletion, truncation and collection deletion remove their file objects
+best-effort (collection deletion sweeps the whole
+`collections/<collectionId>/` prefix).
 
 `GET /api/files/{collection}/{record}/{filename}` streams the object with its
 stored `Content-Type`, `Content-Length`, `ETag` and a `Content-Disposition`
-(`inline` by default, `attachment` when `?download=1` is sent). The collection
-`viewRule` is checked for every download; guests need a matching rule (set
-`viewRule` to `""` for public files) or a valid `Authorization` header. When
-the file field has `"protected": true`, the request must carry a file token as
-`?token=...`; authenticated clients get one from `POST /api/files/token`
-(PocketBase JS SDK: `pb.files.getToken()`). File tokens are short-lived
-(1 hour), signed with the auth collection signing key and become invalid when
-the auth record's `tokenKey` rotates.
+(`inline` by default, `attachment` when `?download=1` is sent). Non-protected
+file fields follow PocketBase semantics and are publicly accessible by their
+generated URL. Set `"protected": true` on a file field to apply the collection
+`viewRule`: `viewRule` is evaluated against the actor carried by a `?token=...`
+file token (or as a guest when no valid token is supplied). A public
+`viewRule: ""` therefore allows guest downloads, while `viewRule: null` or an
+auth rule requires a valid file token; authenticated clients get one from
+`POST /api/files/token` (PocketBase JS SDK: `pb.files.getToken()`). File tokens
+are short-lived (1 hour), signed with the auth collection signing key and
+become invalid when the auth record's `tokenKey` rotates. Non-protected fields
+ignore query tokens and are served without requiring a file token, matching
+PocketBase's public-by-random-name behavior.
 
 Set `DYNAMO_BASE_FILES_BUCKET` to a private bucket to enable storage; when it
 is empty uploads fail with `503` and existing file metadata is still stored.
 Set `DYNAMO_BASE_FILES_ENDPOINT` for MinIO/LocalStack. The bucket policy must
-stay private; the server needs `s3:PutObject`, `s3:GetObject` and
-`s3:DeleteObject` on the bucket prefix. Phase 1 does not implement thumbnails,
+stay private; the server needs `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the
+bucket prefix plus `s3:ListBucket` on the bucket for prefix cleanup. Phase 1
+does not implement thumbnails,
 presigned uploads, remote file URLs or range requests; multipart parts are
 buffered in memory under the upload and field limits.
 

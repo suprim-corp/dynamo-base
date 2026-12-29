@@ -17,10 +17,11 @@ const (
 )
 
 var (
-	ErrNotFound  = store.ErrNotFound
-	ErrConflict  = store.ErrConflict
-	ErrForbidden = errors.New("forbidden")
-	ErrAuth      = errors.New("failed to authenticate")
+	ErrNotFound       = store.ErrNotFound
+	ErrConflict       = store.ErrConflict
+	ErrRecordModified = store.ErrRecordModified
+	ErrForbidden      = errors.New("forbidden")
+	ErrAuth           = errors.New("failed to authenticate")
 )
 
 // ForbiddenError is a forbidden access with a custom user-facing message.

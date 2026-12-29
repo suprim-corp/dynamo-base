@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -59,6 +60,17 @@ func (m *Memory) Delete(_ context.Context, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.blobs, key)
+	return nil
+}
+
+func (m *Memory) DeletePrefix(_ context.Context, prefix string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key := range m.blobs {
+		if strings.HasPrefix(key, prefix) {
+			delete(m.blobs, key)
+		}
+	}
 	return nil
 }
 

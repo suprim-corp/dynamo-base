@@ -51,18 +51,16 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenParam := r.URL.Query().Get("token")
 	var actor *core.Actor
-	var tokenErr error
-	if tokenParam != "" {
-		actor, tokenErr = s.app.AuthenticateFileToken(r.Context(), tokenParam)
-	}
 	if field.Protected {
-		if tokenParam == "" || tokenErr != nil || actor == nil {
-			writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
-			return
+		if tokenParam := r.URL.Query().Get("token"); tokenParam != "" {
+			if parsed, err := s.app.AuthenticateFileToken(r.Context(), tokenParam); err == nil {
+				actor = parsed
+			}
 		}
-	} else if actor == nil {
+	} else {
+		// PocketBase only consults the file token for protected fields;
+		// regular Authorization must not be shadowed by a stale ?token=.
 		actor = s.actor(r)
 	}
 
