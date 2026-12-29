@@ -11,8 +11,6 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
-const streamResumeClockSkew = 30 * time.Second
-
 func (c *Consumer) discover(ctx context.Context, initial bool) error {
 	fresh := initial && c.scopeFresh
 	var shards []store.StreamShard
@@ -58,13 +56,13 @@ func (c *Consumer) discover(ctx context.Context, initial bool) error {
 				continue
 			}
 		}
-		checkpoint, err := c.d.GetStreamCheckpoint(ctx, c.instanceID, shard.ID)
+		checkpoint, checkpointUpdated, err := c.d.GetStreamCheckpointState(ctx, c.instanceID, shard.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		_, parentFollowed := c.followed[shard.ParentID]
 		iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
-			ctx, shard, checkpoint, parentFollowed, fresh, c.scopeStarted, c.d.StreamShardIterator,
+			ctx, shard, checkpoint, parentFollowed, fresh, c.cutoffFor(checkpointUpdated), c.d.StreamShardIterator,
 		)
 		if err != nil {
 			return err
@@ -93,7 +91,7 @@ func openShardIterator(
 	checkpoint string,
 	parentFollowed bool,
 	fresh bool,
-	scopeStarted time.Time,
+	trimCutoff time.Time,
 	get shardIteratorFunc,
 ) (string, string, time.Time, bool, error) {
 	start, seq, skip := decideShardStart(shard, checkpoint, parentFollowed, fresh)
@@ -113,8 +111,8 @@ func openShardIterator(
 		return "", checkpoint, time.Time{}, false, err
 	}
 	var minCreatedAt time.Time
-	if start == store.StreamStartTrimHorizon && !fresh && !scopeStarted.IsZero() {
-		minCreatedAt = scopeStarted
+	if start == store.StreamStartTrimHorizon {
+		minCreatedAt = trimCutoff
 	}
 	return iterator, checkpoint, minCreatedAt, false, nil
 }
@@ -132,7 +130,10 @@ func decideShardStart(shard store.StreamShard, checkpoint string, parentFollowed
 		return store.StreamStartTrimHorizon, "", false
 	}
 	if shard.Closed() {
-		return "", "", true
+		if fresh {
+			return "", "", true
+		}
+		return store.StreamStartTrimHorizon, "", false
 	}
 	if fresh {
 		return store.StreamStartLatest, "", false
@@ -210,6 +211,9 @@ func (c *Consumer) resetShard(ctx context.Context, id string, trimHorizon bool) 
 	}
 	st.iterator = iterator
 	if trimHorizon {
+		st.minCreatedAt = c.cutoffFor(st.checkpointAt)
 		st.checkpoint = ""
+	} else {
+		st.minCreatedAt = time.Time{}
 	}
 }

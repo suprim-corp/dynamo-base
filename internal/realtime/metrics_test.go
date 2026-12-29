@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -30,12 +31,34 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
+type failOnceWriter struct {
+	mu     sync.Mutex
+	failed bool
+	inner  lockedBuffer
+}
+
+func (w *failOnceWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.failed {
+		w.failed = true
+		return 0, errors.New("simulated write failure")
+	}
+	return w.inner.Write(p)
+}
+
+func (w *failOnceWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.inner.String()
+}
+
 func TestConsumerEmitsEMFMetrics(t *testing.T) {
 	d := newStreamTestStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var writer lockedBuffer
+	var writer failOnceWriter
 	events := make(chan publishedEvent, 8)
 	consumer, err := realtime.NewConsumer(ctx, d, func(_ context.Context, action, collectionID string, record map[string]any) error {
 		events <- publishedEvent{action: action, collectionID: collectionID, record: record}
@@ -85,6 +108,9 @@ func TestConsumerEmitsEMFMetrics(t *testing.T) {
 	}
 	if doc["Table"] != d.TableName() {
 		t.Fatalf("metric table = %v, want %s", doc["Table"], d.TableName())
+	}
+	if records, _ := doc["RecordsProcessed"].(float64); records < 1 {
+		t.Fatalf("metric retained no processed records after write failure: %s", line)
 	}
 	if _, ok := doc["StreamLagSeconds"]; !ok {
 		t.Fatalf("metric missing StreamLagSeconds: %s", line)

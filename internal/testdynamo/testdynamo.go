@@ -49,8 +49,14 @@ func StagingOnly(t testing.TB) {
 
 // Config returns the DynamoDB config derived from the environment without a
 // table name assigned.
-func Config() store.DynamoConfig {
-	return store.ConfigFromEnv("")
+func Config(t testing.TB) store.DynamoConfig {
+	t.Helper()
+	Require(t)
+	cfg, err := store.ConfigFromEnv("")
+	if err != nil {
+		t.Fatalf("load test DynamoDB config: %v", err)
+	}
+	return cfg
 }
 
 // TableName returns a unique table name under the given prefix. Setting
@@ -72,7 +78,7 @@ func TableName(prefix string) string {
 func New(t testing.TB, prefix string) *store.Dynamo {
 	t.Helper()
 	Require(t)
-	cfg := Config()
+	cfg := Config(t)
 	cfg.Table = TableName(prefix)
 	d, err := store.NewDynamo(context.Background(), cfg)
 	if err != nil {
@@ -102,7 +108,7 @@ func New(t testing.TB, prefix string) *store.Dynamo {
 func RawClient(t testing.TB) *dynamodb.Client {
 	t.Helper()
 	Require(t)
-	cfg := Config()
+	cfg := Config(t)
 	region := cfg.Region
 	if region == "" {
 		region = "us-east-1"

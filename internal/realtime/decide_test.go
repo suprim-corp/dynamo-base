@@ -54,14 +54,21 @@ func TestDecideShardStart(t *testing.T) {
 			wantSeq:    "99",
 		},
 		{
-			name:     "closed historical root without checkpoint is skipped",
+			name:     "fresh closed historical root without checkpoint is skipped",
 			shard:    closedRoot,
+			fresh:    true,
 			wantSkip: true,
 		},
 		{
-			name:     "closed historical child of unfollowed parent is skipped",
+			name:     "fresh closed historical child of unfollowed parent is skipped",
 			shard:    closedChild,
+			fresh:    true,
 			wantSkip: true,
+		},
+		{
+			name:      "resumed closed root without checkpoint reads from trim horizon",
+			shard:     closedRoot,
+			wantStart: store.StreamStartTrimHorizon,
 		},
 		{
 			name:      "fresh open child of unfollowed parent starts latest",
@@ -218,6 +225,28 @@ func TestOpenShardIteratorResumeAppliesScopeCutoff(t *testing.T) {
 	}
 	if !minCreatedAt.Equal(scopeStart) {
 		t.Fatalf("minCreatedAt = %v, want %v", minCreatedAt, scopeStart)
+	}
+}
+
+func TestOpenShardIteratorTrimmedFallbackAppliesCutoff(t *testing.T) {
+	trimmedErr := &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}
+	cutoff := time.Unix(1700000000, 0)
+	get := func(_ context.Context, _ string, seq string, start store.StreamStart) (string, error) {
+		if start == store.StreamStartTrimHorizon {
+			return "trimmed-iterator", nil
+		}
+		return "", trimmedErr
+	}
+	iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
+		context.Background(),
+		store.StreamShard{ID: "shard-1"},
+		"old-checkpoint", false, false, cutoff, get,
+	)
+	if err != nil || skip || iterator != "trimmed-iterator" || checkpoint != "" {
+		t.Fatalf("openShardIterator = %q %q %v %v", iterator, checkpoint, skip, err)
+	}
+	if !minCreatedAt.Equal(cutoff) {
+		t.Fatalf("minCreatedAt = %v, want %v", minCreatedAt, cutoff)
 	}
 }
 

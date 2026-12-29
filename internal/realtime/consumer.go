@@ -19,6 +19,7 @@ const (
 	initialShardTimeout     = 15 * time.Second
 	maxSeenEvents           = 2048
 	defaultMetricsInterval  = 60 * time.Second
+	defaultResumeClockSkew  = 2 * time.Minute
 )
 
 // Publisher receives decoded record changes. action is create/update/delete.
@@ -43,6 +44,16 @@ func WithInstanceID(id string) Option {
 		if id != "" {
 			c.instanceID = id
 		}
+	}
+}
+
+// WithResumeClockSkew sets how far before the stored scope start / checkpoint
+// save time a resumed consumer begins filtering unseen-shard records. The
+// local clock is compared with DynamoDB event timestamps, so allow for clock
+// skew and NTP drift; negative values are rejected.
+func WithResumeClockSkew(d time.Duration) Option {
+	return func(c *Consumer) {
+		c.resumeSkew = d
 	}
 }
 
@@ -74,6 +85,7 @@ func WithMetricsWriter(w io.Writer) Option {
 type shardCursor struct {
 	iterator     string
 	checkpoint   string
+	checkpointAt time.Time
 	minCreatedAt time.Time
 }
 
@@ -91,8 +103,9 @@ type Consumer struct {
 	lastDiscovery time.Time
 	seen          map[string]struct{}
 	seenOrder     []string
-	scopeStarted  time.Time
+	scopeStart    time.Time
 	scopeFresh    bool
+	resumeSkew    time.Duration
 
 	metricsNamespace string
 	metricsWriter    io.Writer
@@ -118,12 +131,16 @@ func NewConsumer(ctx context.Context, d *store.Dynamo, publish Publisher, opts .
 		metricsWriter: os.Stdout,
 		metricsEvery:  defaultMetricsInterval,
 		lastMetrics:   time.Now(),
+		resumeSkew:    defaultResumeClockSkew,
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
 	if len(c.instanceID) > 200 {
 		return nil, errors.New("realtime instance id is too long")
+	}
+	if c.resumeSkew < 0 {
+		return nil, errors.New("realtime resume clock skew must not be negative")
 	}
 	if _, err := d.StreamARN(ctx); err != nil {
 		return nil, err
@@ -132,16 +149,30 @@ func NewConsumer(ctx context.Context, d *store.Dynamo, publish Publisher, opts .
 	if err != nil {
 		return nil, err
 	}
-	if fresh {
-		c.scopeFresh = true
-		c.scopeStarted = startedAt.Add(-streamResumeClockSkew)
-	} else {
-		c.scopeStarted = startedAt.Add(-streamResumeClockSkew)
-	}
+	c.scopeFresh = fresh
+	c.scopeStart = startedAt
 	if err := c.discover(ctx, true); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+func (c *Consumer) scopeCutoff() time.Time {
+	if c.scopeStart.IsZero() {
+		return time.Time{}
+	}
+	return c.scopeStart.Add(-c.resumeSkew)
+}
+
+func (c *Consumer) cutoffFor(checkpointUpdated time.Time) time.Time {
+	cutoff := c.scopeCutoff()
+	if !checkpointUpdated.IsZero() {
+		candidate := checkpointUpdated.Add(-c.resumeSkew)
+		if candidate.After(cutoff) {
+			cutoff = candidate
+		}
+	}
+	return cutoff
 }
 
 // Run polls the stream until ctx is cancelled.
@@ -271,6 +302,7 @@ func (c *Consumer) maybeEmitMetrics() {
 	}
 	if _, err := c.metricsWriter.Write(append(data, '\n')); err != nil {
 		log.Printf("[realtime] metrics write error: %v", err)
+		return
 	}
 	c.lastMetrics = now
 	c.metricRecords = 0

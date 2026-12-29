@@ -8,15 +8,18 @@
         "dynamodb:DescribeTable",
         "dynamodb:GetItem",
         "dynamodb:PutItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:ConditionCheckItem",
         "dynamodb:Query",
         "dynamodb:Scan",
         "dynamodb:BatchGetItem",
-        "dynamodb:BatchWriteItem",
-        "dynamodb:TransactWriteItems"
+        "dynamodb:BatchWriteItem"
       ],
       "Resource": [
         "arn:aws:dynamodb:*:*:table/dynamo_base*",
-        "arn:aws:dynamodb:*:*:table/dynamo_base*/index/*"
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/index/*",
+        "arn:aws:dynamodb:*:*:table/dbstg*",
+        "arn:aws:dynamodb:*:*:table/dbstg*/index/*"
       ]
     },
     {
@@ -27,7 +30,10 @@
         "dynamodb:GetShardIterator",
         "dynamodb:GetRecords"
       ],
-      "Resource": "arn:aws:dynamodb:*:*:table/dynamo_base*/stream/*"
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/dynamo_base*/stream/*",
+        "arn:aws:dynamodb:*:*:table/dbstg*/stream/*"
+      ]
     }
   ]
 }

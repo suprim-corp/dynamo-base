@@ -38,3 +38,4 @@ node_modules/
 
 # Staging run artifacts
 .staging/
+__pycache__/

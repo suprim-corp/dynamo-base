@@ -63,7 +63,7 @@ func TestNewDynamoFixesExistingStreamViewType(t *testing.T) {
 	})
 	waitTableActive(t, client, table)
 
-	cfg := testdynamo.Config()
+	cfg := testdynamo.Config(t)
 	cfg.Table = table
 	d, err := store.NewDynamo(ctx, cfg)
 	if err != nil {

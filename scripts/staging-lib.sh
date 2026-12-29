@@ -5,13 +5,13 @@ log() { printf '\n[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 awsq() { aws --region "$AWS_REGION" "$@"; }
 
 cleanup() {
-  if [[ "$KEEP_RESOURCES" == "1" ]]; then
-    log "STAGING_KEEP_RESOURCES=1: leaving staging resources in place"
-    return
-  fi
   if [[ -n "$SERVICE_PID" ]] && kill -0 "$SERVICE_PID" 2>/dev/null; then
     kill "$SERVICE_PID" 2>/dev/null || true
     wait "$SERVICE_PID" 2>/dev/null || true
+  fi
+  if [[ "$KEEP_RESOURCES" == "1" ]]; then
+    log "STAGING_KEEP_RESOURCES=1: leaving staging resources in place"
+    return
   fi
   if [[ -n "$BACKUP_ARN" ]]; then
     awsq dynamodb delete-backup --backup-arn "$BACKUP_ARN" >/dev/null 2>&1 || true

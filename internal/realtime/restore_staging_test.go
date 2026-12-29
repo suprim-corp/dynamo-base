@@ -21,7 +21,7 @@ func TestStagingRestoredTableEnablesStreamAndConsumes(t *testing.T) {
 		t.Skip("DYNAMO_BASE_RESTORED_TABLE not set; run scripts/aws-staging.sh backup drill")
 	}
 	ctx := context.Background()
-	cfg := testdynamo.Config()
+	cfg := testdynamo.Config(t)
 	cfg.Table = table
 	d, err := store.NewDynamo(ctx, cfg)
 	if err != nil {
@@ -36,6 +36,11 @@ func TestStagingRestoredTableEnablesStreamAndConsumes(t *testing.T) {
 		records, err := d.ListRecords(ctx, cid)
 		if err != nil || len(records) == 0 {
 			t.Fatalf("restored collection %q records = %d, %v; want > 0", collectionName, len(records), err)
+		}
+		if markerID := os.Getenv("DYNAMO_BASE_RESTORED_RECORD_ID"); markerID != "" {
+			if _, err := d.GetRecord(ctx, cid, markerID); err != nil {
+				t.Fatalf("restored marker record %s missing: %v", markerID, err)
+			}
 		}
 	}
 	if _, err := d.StreamARN(ctx); err != nil {

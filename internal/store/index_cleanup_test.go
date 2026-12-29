@@ -18,7 +18,10 @@ func newRawStore(t *testing.T) *Dynamo {
 	if os.Getenv("DYNAMO_BASE_ENDPOINT") == "" && os.Getenv("DYNAMO_BASE_AWS_STAGING") != "1" {
 		t.Skip("set DYNAMO_BASE_ENDPOINT for DynamoDB Local or DYNAMO_BASE_AWS_STAGING=1 for AWS staging")
 	}
-	cfg := ConfigFromEnv("")
+	cfg, cfgErr := ConfigFromEnv("")
+	if cfgErr != nil {
+		t.Fatalf("ConfigFromEnv: %v", cfgErr)
+	}
 	prefix := os.Getenv("DYNAMO_BASE_TEST_TABLE_PREFIX")
 	if prefix == "" {
 		prefix = "dynamo_base"

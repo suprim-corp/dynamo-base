@@ -60,3 +60,62 @@ func (d *Dynamo) GetStreamScopeStart(ctx context.Context, scope string) (time.Ti
 }
 
 func streamScopePK(scope string) string { return "stream_scope#" + scope }
+
+// GetStreamCheckpoint returns the last processed sequence number for a shard
+// within a consumer instance scope.
+func (d *Dynamo) GetStreamCheckpoint(ctx context.Context, scope, shardID string) (string, error) {
+	seq, _, err := d.GetStreamCheckpointState(ctx, scope, shardID)
+	return seq, err
+}
+
+// GetStreamCheckpointState returns the last processed sequence number and when
+// that checkpoint was saved. Older checkpoint items without updated return a
+// zero time.
+func (d *Dynamo) GetStreamCheckpointState(ctx context.Context, scope, shardID string) (string, time.Time, error) {
+	out, err := d.client.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: aws.String(d.table),
+		Key: map[string]types.AttributeValue{
+			"pk": sAttr(streamCheckpointPK(scope, shardID)),
+			"sk": sAttr(metaSK),
+		},
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if len(out.Item) == 0 {
+		return "", time.Time{}, ErrNotFound
+	}
+	seq := attrString(out.Item, "seq")
+	if seq == "" {
+		return "", time.Time{}, ErrNotFound
+	}
+	var updated time.Time
+	if raw := attrString(out.Item, "updated"); raw != "" {
+		if parsed, perr := time.Parse(checkpointTimeLayout, raw); perr == nil {
+			updated = parsed
+		}
+	}
+	return seq, updated, nil
+}
+
+const checkpointTimeLayout = "2006-01-02 15:04:05.000Z"
+
+// PutStreamCheckpoint saves the last processed sequence number for a shard
+// within a consumer instance scope.
+func (d *Dynamo) PutStreamCheckpoint(ctx context.Context, scope, shardID, sequence string) error {
+	_, err := d.client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: aws.String(d.table),
+		Item: map[string]types.AttributeValue{
+			"pk":      sAttr(streamCheckpointPK(scope, shardID)),
+			"sk":      sAttr(metaSK),
+			"seq":     sAttr(sequence),
+			"updated": sAttr(time.Now().UTC().Format(checkpointTimeLayout)),
+		},
+	})
+	return err
+}
+
+func streamCheckpointPK(scope, shardID string) string {
+	return "stream_checkpoint#" + scope + "#" + shardID
+}

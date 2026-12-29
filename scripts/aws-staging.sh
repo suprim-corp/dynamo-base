@@ -7,8 +7,8 @@ cd "$ROOT_DIR"
 export AWS_REGION="${AWS_REGION:-us-east-1}"
 RUN_ID="${STAGING_ID:-$(date -u +%Y%m%d%H%M%S)}"
 PREFIX="${STAGING_PREFIX:-dbstg_${RUN_ID}}"
-if [[ ! "$PREFIX" =~ ^[a-z0-9_]+$ ]]; then
-  echo "STAGING_PREFIX must match [a-z0-9_]+ (got: $PREFIX)" >&2
+if [[ ! "$PREFIX" =~ ^dbstg_[a-z0-9_]+$ ]]; then
+  echo "STAGING_PREFIX must match dbstg_[a-z0-9_]+ (got: $PREFIX)" >&2
   exit 2
 fi
 
@@ -102,6 +102,10 @@ run_backup_drill() {
     sleep 2
   done
   echo "PITR status: $pitr_status" | tee "$OUT_DIR/backup.txt"
+  if [[ "$pitr_status" != "ENABLED" ]]; then
+    log "PITR did not become ENABLED on $SERVICE_TABLE"
+    return 1
+  fi
 
   if [[ "$RESTORE_MODE" == "pitr" ]]; then
     local target_epoch
@@ -116,6 +120,7 @@ PYINNER
 )"
     log "waiting for PITR latest restorable time to cover workload end"
     local pitr_deadline=$((SECONDS + BACKUP_TIMEOUT_SECONDS)) latest
+    local pitr_covered=0
     while (( SECONDS < pitr_deadline )); do
       latest="$(awsq dynamodb describe-continuous-backups --table-name "$SERVICE_TABLE" \
         --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription.LatestRestorableDateTime' --output text 2>/dev/null || true)"
@@ -128,11 +133,16 @@ print(int(datetime.datetime.fromisoformat(raw).timestamp()))
 PYINNER2
 )"
         if (( latest_epoch >= target_epoch )); then
+          pitr_covered=1
           break
         fi
       fi
       sleep 10
     done
+    if (( pitr_covered != 1 )); then
+      log "PITR latest restorable time did not cover workload end within ${BACKUP_TIMEOUT_SECONDS}s"
+      return 1
+    fi
     log "restoring $SERVICE_TABLE via PITR to $RESTORED_TABLE"
     awsq dynamodb restore-table-to-point-in-time \
       --source-table-name "$SERVICE_TABLE" \
@@ -168,6 +178,7 @@ PYINNER2
     DYNAMO_BASE_WAIT_TIMEOUT_SECONDS="${DYNAMO_BASE_WAIT_TIMEOUT_SECONDS:-300}" \
     DYNAMO_BASE_RESTORED_TABLE="$RESTORED_TABLE" \
     DYNAMO_BASE_RESTORED_COLLECTION="stg_books_${RUN_ID}" \
+    DYNAMO_BASE_RESTORED_RECORD_ID="stgrestore00001" \
     go test ./internal/realtime -run TestStagingRestoredTableEnablesStreamAndConsumes -count=1 -v 2>&1 | tee "$OUT_DIR/restore-test.log"
 }
 

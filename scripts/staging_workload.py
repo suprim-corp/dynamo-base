@@ -94,12 +94,15 @@ author_latencies.append(elapsed)
 
 create_latencies = []
 for i in range(40):
-    status, rec, elapsed = request("POST", f"/api/collections/{books_collection}/records", {
+    payload = {
         "title": f"Book {i}",
         "rank": i + 1,
         "note": f"note-{i}-{RUN_ID}",
         "author": author["id"],
-    }, token)
+    }
+    if i == 0:
+        payload["id"] = "stgrestore00001"
+    status, rec, elapsed = request("POST", f"/api/collections/{books_collection}/records", payload, token)
     expect({200}, status, rec, f"create book {i}")
     create_latencies.append(elapsed)
 

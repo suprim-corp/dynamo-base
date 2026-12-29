@@ -436,6 +436,7 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_STREAM_INSTANCE_ID`              | `default`     | checkpoint scope for the realtime stream consumer; unique and stable per API instance |
 | `DYNAMO_BASE_WAIT_TIMEOUT_SECONDS`            | `300`         | table creation and stream transition wait timeout                                     |
 | `DYNAMO_BASE_METRICS_NAMESPACE`               | empty         | CloudWatch EMF namespace for realtime metrics; empty disables metrics                  |
+| `DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS`      | `120`         | clock-skew tolerance when filtering resumed unseen-shard stream records               |
 | `DYNAMO_BASE_CORS_ORIGINS`                    | empty         | comma-separated allowed browser origins; same-origin is always allowed; `*` only without credentials |
 | `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS`          | `false`       | send `Access-Control-Allow-Credentials`; cannot be combined with `*`                                   |
 | `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum JSON request body size in bytes; larger requests get `413`                                      |

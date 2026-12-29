@@ -39,7 +39,7 @@ type DynamoConfig struct {
 
 // ConfigFromEnv builds a DynamoConfig from DYNAMO_BASE_* and AWS_* variables.
 // Explicit argument fields override the environment where set.
-func ConfigFromEnv(table string) DynamoConfig {
+func ConfigFromEnv(table string) (DynamoConfig, error) {
 	if table == "" {
 		table = os.Getenv("DYNAMO_BASE_TABLE")
 	}
@@ -59,9 +59,11 @@ func ConfigFromEnv(table string) DynamoConfig {
 	}
 	var wait time.Duration
 	if raw := os.Getenv("DYNAMO_BASE_WAIT_TIMEOUT_SECONDS"); raw != "" {
-		if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 {
-			wait = time.Duration(seconds) * time.Second
+		seconds, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seconds <= 0 {
+			return DynamoConfig{}, fmt.Errorf("invalid DYNAMO_BASE_WAIT_TIMEOUT_SECONDS %q: must be a positive integer", raw)
 		}
+		wait = time.Duration(seconds) * time.Second
 	}
 	return DynamoConfig{
 		Table:           table,
@@ -70,7 +72,7 @@ func ConfigFromEnv(table string) DynamoConfig {
 		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
 		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
 		WaitTimeout:     wait,
-	}
+	}, nil
 }
 
 // Dynamo is a Store backed by a single DynamoDB table.

@@ -47,8 +47,8 @@ script also sweeps any remaining tables under its run prefix.
 
 Requirements: AWS CLI v2, Go, Python 3, curl, credentials allowed by
 [`docs/staging-iam-policy.json`](staging-iam-policy.json). Never run against a
-production account; the prefix must match `[a-z0-9_]+` and defaults to
-`dbstg_<UTC timestamp>`.
+production account; the prefix must match `dbstg_[a-z0-9_]+` (matching the IAM policy
+resources) and defaults to `dbstg_<UTC timestamp>`.
 
 ```bash
 AWS_REGION=us-east-1 scripts/aws-staging.sh
@@ -76,15 +76,19 @@ run prefix.
 ## IAM policies
 
 - [`docs/staging-iam-runtime-policy.json`](staging-iam-runtime-policy.json):
-  data-plane actions (`Get/PutItem`, `Query`, `Scan`, `BatchGetItem`,
-  `BatchWriteItem`, `TransactWriteItems`, `DescribeTable`) and Streams
-  (`DescribeStream`, `GetShardIterator`, `GetRecords`). This is the runtime role
-  once the table and stream exist. It intentionally omits `CreateTable`,
-  `UpdateTable` and `DeleteTable`; add them only to the provisioning role that
-  creates the table or normalizes the stream view type.
+  data-plane actions (`GetItem`, `PutItem`, `DeleteItem`, `ConditionCheckItem`,
+  `Query`, `Scan`, `BatchGetItem`, `BatchWriteItem`, `DescribeTable`) and
+  Streams (`DescribeStream`, `GetShardIterator`, `GetRecords`). DynamoDB
+  transactions are authorized by the per-item actions (`PutItem`, `DeleteItem`,
+  `ConditionCheckItem`), not a `TransactWriteItems` IAM action. This is the
+  runtime role once the table and stream exist. It intentionally omits
+  `CreateTable`, `UpdateTable` and `DeleteTable`; add them only to the
+  provisioning role that creates the table or normalizes the stream view type.
 - [`docs/staging-iam-policy.json`](staging-iam-policy.json): staging operator
-  policy adding table lifecycle, backup/PITR restore and CloudWatch alarm
-  operations. Resource ARNs are scoped to `dbstg*` and `dynamo_base*` tables.
+  policy adding table lifecycle, backup/PITR restore, CloudWatch alarms and
+  account-level listing (`ListTables`, `ListBackups`, which require resource
+  `"*"`). Table resource ARNs are scoped to `dbstg*` and `dynamo_base*`; the
+  script enforces `dbstg_` prefixes.
 
 Validate policy JSON before use:
 
@@ -101,23 +105,19 @@ python3 -c 'import json; print(json.dumps([open("docs/staging-iam-runtime-policy
   > /tmp/runtime-policy-input.json
 aws iam simulate-custom-policy \
   --policy-input-list file:///tmp/runtime-policy-input.json \
-  --action-names dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:Scan \
+  --action-names dynamodb:GetItem dynamodb:PutItem dynamodb:DeleteItem \
+    dynamodb:ConditionCheckItem dynamodb:Query dynamodb:Scan \
     dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:DescribeTable \
     dynamodb:UpdateTable dynamodb:CreateTable dynamodb:DeleteTable \
   --resource-arns arn:aws:dynamodb:us-east-1:000000000000:table/dynamo_base_stg \
   --query 'EvaluationResults[].{action:EvalActionName,decision:EvalDecision}' --output table
-
-aws iam simulate-custom-policy \
-  --policy-input-list file:///tmp/runtime-policy-input.json \
-  --action-names dynamodb:TransactWriteItems \
-  --resource-arns arn:aws:dynamodb:us-east-1:000000000000:table/dynamo_base_stg \
-  --query 'EvaluationResults[].{action:EvalActionName,decision:EvalDecision}' --output table
 ```
 
-The simulator must be called separately for table actions, TransactWriteItems,
-Streams actions with a stream ARN, and CloudWatch actions with
-`--resource-arns '*'`; mixing services or resource types in one simulation
-returns `InvalidInput`.
+The simulator must be called separately for table actions, Streams actions
+with a stream ARN, and CloudWatch actions with `--resource-arns '*'`; mixing
+services or resource types in one simulation returns `InvalidInput`. Include
+the transaction sub-actions (`DeleteItem`, `ConditionCheckItem`) so the check
+would catch a policy that only names non-existent transaction action aliases.
 
 ## Alarms and metrics
 
@@ -168,7 +168,8 @@ service table.
 
 Run: 2026-12-29 UTC (2026-12-30 local), account `975050036822`,
 region `ap-southeast-1`, branch `feat/aws-staging-verification` (see the PR
-linked from issue #8). Artifacts under `.staging/drill2211745` and
+linked from issue #8). Artifacts under `.staging/drill2211745`,
+`.staging/drill3214506` (marker-verified backup drill rerun) and
 `.staging/fulltests2212406` (local only, gitignored).
 
 | Measurement | Result |
@@ -191,9 +192,9 @@ linked from issue #8). Artifacts under `.staging/drill2211745` and
 | PITR | enabled (`PointInTimeRecoveryStatus=ENABLED`) |
 | On-demand backup | created 21:19:48 UTC, `AVAILABLE` at 21:19:50 UTC (~2s) |
 | Restore from backup | started 21:19:50 UTC, table `ACTIVE` at 21:23:20 UTC (210s) |
-| Restored-table startup/stream check | PASS in 8.17s: data visible, Streams re-enabled, new record consumed |
+| Restored-table startup/stream check | PASS in 7.90s (marker-verified rerun `drill3214506`): restored marker record visible, Streams re-enabled, new record consumed |
 | CloudWatch alarms | 7 created and verified: throttles, system errors, user errors, read units, write units, stream lag, stream errors; deleted by cleanup |
-| IAM policy simulation | runtime policy: data plane + TransactWriteItems + Streams allowed; `CreateTable`/`UpdateTable`/`DeleteTable` implicit deny. Staging policy: table lifecycle, backup/PITR, alarms allowed |
+| IAM policy simulation | runtime policy: data plane (`PutItem`, `DeleteItem`, `ConditionCheckItem`, reads) + Streams allowed; `CreateTable`/`UpdateTable`/`DeleteTable` implicit deny. Staging policy: table lifecycle, backup/PITR, alarms allowed |
 | Cleanup | 0 leftover `dbstg_` tables, alarms or backups in `ap-southeast-1` |
 
 Failures and deviations found during the real AWS run, fixed before the
@@ -202,9 +203,12 @@ passing run above:
 - Real AWS tables expose 4 Streams shards from creation. A restarted consumer
   originally opened previously unseen shards at `LATEST`, missing records
   written while the instance was down. The consumer now persists a stream scope
-  start marker and opens unseen shards on restart with `TRIM_HORIZON` plus a
-  scope-start cutoff (-30s clock skew); the local and AWS restart tests re-ran
-  green.
+  start marker and opens unseen shards (including closed historical shards)
+  on restart with `TRIM_HORIZON` plus a scope-start/checkpoint cutoff; the
+  cutoff tolerance defaults to 120s (`DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS`)
+  and requires reasonably NTP-synced clocks. A trimmed checkpoint fallback and
+  iterator trim reset reuse the checkpoint save time as the replay floor. The
+  local and AWS restart tests re-ran green.
 - `TestStreamARNRefreshesAfterExternalStreamChange` hit `ResourceInUseException`
   on AWS because the external stream disable transition had not finished. The
   test now waits for `TableStatus=ACTIVE` and retries the enable update; the
