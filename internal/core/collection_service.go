@@ -128,6 +128,9 @@ func (a *App) CreateCollection(ctx context.Context, body map[string]any) (map[st
 	if err := validateCollection(col); err != nil {
 		return nil, err
 	}
+	if err := a.validateRelationTargets(ctx, col); err != nil {
+		return nil, err
+	}
 	col["indexGen"] = genID()
 	col["indexSig"] = indexSignature(col)
 
@@ -187,6 +190,9 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 		applyAuthDefaults(merged)
 	}
 	if err := validateCollection(merged); err != nil {
+		return nil, err
+	}
+	if err := a.validateRelationTargets(ctx, merged); err != nil {
 		return nil, err
 	}
 
@@ -300,6 +306,15 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 	if boolVal(col, "system") {
 		return ErrForbidden
 	}
+	refs, err := a.referencingCollections(ctx, collectionID(col))
+	if err != nil {
+		return err
+	}
+	if len(refs) > 0 {
+		return &ValidationError{Fields: map[string]string{
+			"collection": "Collection is referenced by a relation field in " + collectionName(refs[0]) + ".",
+		}}
+	}
 	if err := a.st.DeleteCollection(ctx, collectionID(col), collectionName(col)); err != nil {
 		return err
 	}
@@ -312,11 +327,25 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err != nil {
 		return err
 	}
+	records, err := a.st.ListRecords(ctx, collectionID(col))
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(records))
+	for _, rec := range records {
+		ids = append(ids, strVal(rec, "id"))
+	}
 	if err := a.st.DeleteRecords(ctx, collectionID(col)); err != nil {
 		return err
 	}
 	if collectionIsAuth(col) {
 		a.realtime.resetAuthForCollection(collectionID(col))
+	}
+	visited := map[string]bool{}
+	for _, id := range ids {
+		if err := a.cascadeRelationDeletes(ctx, collectionID(col), id, visited); err != nil {
+			return err
+		}
 	}
 	return nil
 }

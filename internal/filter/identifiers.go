@@ -43,7 +43,13 @@ func resolveIdentifier(name string, ctx *Context) (any, error) {
 		return macroValue(name, ctx)
 	}
 
-	return pathValue(ctx.Record, strings.Split(name, ".")), nil
+	parts := strings.Split(name, ".")
+	if len(parts) > 1 && ctx.Relations != nil {
+		if related, ok := ctx.Relations[parts[0]]; ok {
+			return pathValue(related, parts[1:]), nil
+		}
+	}
+	return pathValue(ctx.Record, parts), nil
 }
 
 func pathValue(root any, parts []string) any {

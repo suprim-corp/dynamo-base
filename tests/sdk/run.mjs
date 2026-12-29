@@ -7,6 +7,7 @@ import { assert, client, isClientError, step, totalSteps } from "./harness.mjs"
 import { runAuthFlow } from "./auth-flow.mjs"
 import { runIndexFlow } from "./index-flow.mjs"
 import { runRealtimeFlow } from "./realtime-flow.mjs"
+import { runRelationFlow } from "./relation-flow.mjs"
 
 if (typeof globalThis.EventSource === "undefined") {
   globalThis.EventSource = EventSource
@@ -182,6 +183,7 @@ await step("superuser delete removes the record", async () => {
 
 await runAuthFlow(pb, baseUrl)
 await runIndexFlow(pb, baseUrl)
+await runRelationFlow(pb, baseUrl)
 await runRealtimeFlow(pb, baseUrl)
 
 console.log(`ALL ${totalSteps()} POCKETBASE SDK STEPS PASSED`)

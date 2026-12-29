@@ -57,8 +57,10 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 		return ListResult{}, ErrForbidden
 	}
 	var ruleProg *filter.Program
+	ruleExpr := ""
 	if listRule != nil {
-		ruleProg, err = filter.Compile(*listRule)
+		ruleExpr = *listRule
+		ruleProg, err = filter.Compile(ruleExpr)
 		if err != nil {
 			return ListResult{}, err
 		}
@@ -73,8 +75,14 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 
 	qmap := queryMap(q)
 	now := time.Now()
+	relResolver := newRelationResolver(a)
 	match := func(rec map[string]any) (bool, error) {
 		fctx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
+		rels, err := relResolver.contextFor(ctx, col, rec, filterExpr, ruleExpr)
+		if err != nil {
+			return false, err
+		}
+		fctx.Relations = rels
 		if ruleProg != nil {
 			ok, err := ruleProg.Match(fctx)
 			if err != nil || !ok {
@@ -83,10 +91,8 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 		}
 		return filterProg.Match(fctx)
 	}
-	fieldsParam := firstVal(q, "fields")
-
 	if plan.ordered {
-		return a.listOrdered(ctx, col, actor, params, cursorPresent, cursorToken, plan, match, fieldsParam)
+		return a.listOrdered(ctx, col, actor, params, cursorPresent, cursorToken, plan, match, q)
 	}
 
 	matched := make([]map[string]any, 0)
@@ -120,12 +126,16 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 	if params.SkipTotal {
 		total, totalPages = -1, -1
 	}
+	items, err := a.presentRecordsWithExpand(ctx, col, pageItems, actor, q)
+	if err != nil {
+		return ListResult{}, err
+	}
 	return ListResult{
 		Page:       params.Page,
 		PerPage:    params.PerPage,
 		TotalItems: total,
 		TotalPages: totalPages,
-		Items:      presentRecords(col, actor, pageItems, fieldsParam),
+		Items:      items,
 	}, nil
 }
 
@@ -138,7 +148,7 @@ func (a *App) listOrdered(
 	cursorToken string,
 	plan listPlan,
 	match func(rec map[string]any) (bool, error),
-	fieldsParam string,
+	q map[string][]string,
 ) (ListResult, error) {
 	cursorMode := cursorPresent
 	pageSize := params.PerPage
@@ -203,12 +213,16 @@ func (a *App) listOrdered(
 	if cursorMode {
 		page = 1
 	}
+	items, err := a.presentRecordsWithExpand(ctx, col, pageRaw, actor, q)
+	if err != nil {
+		return ListResult{}, err
+	}
 	return ListResult{
 		Page:       page,
 		PerPage:    pageSize,
 		TotalItems: total,
 		TotalPages: totalPages,
-		Items:      presentRecords(col, actor, pageRaw, fieldsParam),
+		Items:      items,
 		NextCursor: nextCursor,
 	}, nil
 }

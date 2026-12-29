@@ -37,7 +37,7 @@ func applyAuthDefaults(col map[string]any) {
 
 func indexableFieldType(ftype string) bool {
 	switch ftype {
-	case "text", "email", "url", "editor", "number", "bool", "date", "select":
+	case "text", "email", "url", "editor", "number", "bool", "date", "select", "relation":
 		return true
 	}
 	return false
@@ -95,6 +95,27 @@ func validateCollection(col map[string]any) error {
 			if fname == "collectionId" || fname == "collectionName" || fname == "expand" {
 				verr.add("fields", fmt.Sprintf("Field name %q is reserved.", fname))
 				continue
+			}
+			if ftype == "relation" {
+				if strVal(fm, "collectionId") == "" {
+					verr.add("fields", fmt.Sprintf("Field %q: relation collectionId is required.", fname))
+					continue
+				}
+				maxSelect := intVal(fm, "maxSelect", 1)
+				if maxSelect < 1 {
+					verr.add("fields", fmt.Sprintf("Field %q: maxSelect must be at least 1.", fname))
+					continue
+				}
+				if intVal(fm, "minSelect", 0) > maxSelect {
+					verr.add("fields", fmt.Sprintf("Field %q: minSelect cannot exceed maxSelect.", fname))
+					continue
+				}
+				if rawIndexed, exists := fm["indexed"]; exists {
+					if indexed, isBool := rawIndexed.(bool); isBool && indexed && maxSelect > 1 {
+						verr.add("fields", fmt.Sprintf("Field %q: multi-relation fields cannot be indexed.", fname))
+						continue
+					}
+				}
 			}
 			if seen[fname] {
 				verr.add("fields", fmt.Sprintf("Duplicate field name %q.", fname))
