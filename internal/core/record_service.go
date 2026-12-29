@@ -23,6 +23,13 @@ func ruleAllows(rule *string, super bool, fctx *filter.Context) (bool, error) {
 	return filter.Match(*rule, fctx)
 }
 
+func ruleString(rule *string) string {
+	if rule == nil {
+		return ""
+	}
+	return *rule
+}
+
 func (a *App) refreshCollection(ctx context.Context, col map[string]any) (map[string]any, error) {
 	return a.st.GetCollection(ctx, collectionID(col))
 }
@@ -38,7 +45,8 @@ func (a *App) ViewRecord(ctx context.Context, col map[string]any, id string, act
 		return nil, ErrForbidden
 	}
 	if rule != nil && *rule != "" {
-		ok, err := ruleAllows(rule, actor.IsSuper(), &filter.Context{Record: rec, Auth: actor.AuthMap()})
+		fctx := a.ruleContext(ctx, col, rec, actor, nil, *rule)
+		ok, err := ruleAllows(rule, actor.IsSuper(), fctx)
 		if err != nil {
 			return nil, err
 		}
@@ -47,7 +55,7 @@ func (a *App) ViewRecord(ctx context.Context, col map[string]any, id string, act
 		}
 	}
 
-	return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
+	return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 }
 
 func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[string]any, actor *Actor, q map[string][]string) (map[string]any, error) {
@@ -65,6 +73,9 @@ func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[str
 		if err != nil {
 			return nil, err
 		}
+		if err := a.validateRelationValues(ctx, col, rec); err != nil {
+			return nil, err
+		}
 		if err := validateIndexedRecord(col, rec); err != nil {
 			return nil, err
 		}
@@ -72,11 +83,7 @@ func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[str
 			return nil, err
 		}
 
-		ok, err := ruleAllows(rule, actor.IsSuper(), &filter.Context{
-			Record: rec,
-			Auth:   actor.AuthMap(),
-			Body:   body,
-		})
+		ok, err := ruleAllows(rule, actor.IsSuper(), a.ruleContext(ctx, col, rec, actor, body, ruleString(rule)))
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +101,7 @@ func (a *App) CreateRecord(ctx context.Context, col map[string]any, body map[str
 		}
 		switch {
 		case err == nil:
-			return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
+			return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 		case errors.Is(err, store.ErrConflict):
 			return nil, &ValidationError{Fields: map[string]string{"id": "ID already exists."}}
 		case errors.Is(err, store.ErrIndexValueTooLarge), errors.Is(err, store.ErrUnsupportedIndexValue):
@@ -117,11 +124,7 @@ func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, b
 			return nil, ErrForbidden
 		}
 		if rule != nil && *rule != "" {
-			ok, err := ruleAllows(rule, actor.IsSuper(), &filter.Context{
-				Record: existing,
-				Auth:   actor.AuthMap(),
-				Body:   body,
-			})
+			ok, err := ruleAllows(rule, actor.IsSuper(), a.ruleContext(ctx, col, existing, actor, body, ruleString(rule)))
 			if err != nil {
 				return nil, err
 			}
@@ -132,6 +135,9 @@ func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, b
 
 		rec, err := buildRecord(col, existing, body, false)
 		if err != nil {
+			return nil, err
+		}
+		if err := a.validateRelationValues(ctx, col, rec); err != nil {
 			return nil, err
 		}
 		if err := validateIndexedRecord(col, rec); err != nil {
@@ -154,7 +160,7 @@ func (a *App) UpdateRecord(ctx context.Context, col map[string]any, id string, b
 			if collectionIsAuth(col) {
 				a.realtime.syncAuthRecord(col, "update", rec)
 			}
-			return applyFields(presentRecord(col, rec, actor, false), firstVal(q, "fields")), nil
+			return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 		case errors.Is(err, store.ErrIndexValueTooLarge), errors.Is(err, store.ErrUnsupportedIndexValue):
 			return nil, indexValidationError(err)
 		case errors.Is(err, store.ErrNotFound):
@@ -177,7 +183,7 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			return ErrForbidden
 		}
 		if rule != nil && *rule != "" {
-			ok, err := ruleAllows(rule, actor.IsSuper(), &filter.Context{Record: existing, Auth: actor.AuthMap()})
+			ok, err := ruleAllows(rule, actor.IsSuper(), a.ruleContext(ctx, col, existing, actor, nil, ruleString(rule)))
 			if err != nil {
 				return err
 			}
@@ -197,8 +203,13 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 		if errors.Is(err, store.ErrIndexValueTooLarge) || errors.Is(err, store.ErrUnsupportedIndexValue) {
 			return indexValidationError(err)
 		}
-		if err == nil && collectionIsAuth(col) {
-			a.realtime.syncAuthRecord(col, "delete", existing)
+		if err == nil {
+			if collectionIsAuth(col) {
+				a.realtime.syncAuthRecord(col, "delete", existing)
+			}
+			if cascadeErr := a.cascadeRelationDeletes(ctx, col, id, map[string]bool{}); cascadeErr != nil {
+				return cascadeErr
+			}
 		}
 		return err
 	}

@@ -22,6 +22,10 @@ type Context struct {
 	Body   map[string]any
 	Query  map[string]string
 	Now    time.Time
+	// Relations maps a relation field name to its resolved target record
+	// (or []any of records for multiple relations) for joins like
+	// `author.name = "x"`.
+	Relations map[string]any
 }
 
 // Program is a parsed filter expression that can be evaluated repeatedly.

@@ -197,7 +197,7 @@ func buildListPlan(col map[string]any, filterExpr string, sortFields []filter.So
 
 func isStringIndexType(ftype string) bool {
 	switch ftype {
-	case "text", "email", "url", "editor", "select":
+	case "text", "email", "url", "editor", "select", "relation":
 		return true
 	}
 	return false

@@ -85,8 +85,9 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 
 Mark scalar fields with `"indexed": true` in a collection schema to create
 index entries for them. Supported types: `text`, `email`, `url`, `editor`,
-`number`, `bool`, `date`, and single-value `select`. Multi-value `select`,
-`relation`, `file`, `json` and the primary key field cannot be indexed. Up to
+`number`, `bool`, `date`, single-value `select`, and single-value `relation`
+(maxSelect 1). Multi-value `select`, multi-value `relation`, `file`, `json`
+and the primary key field cannot be indexed. Up to
 15 fields per collection can be indexed; indexed string values are capped at
 400 bytes and encoded keys are also checked against DynamoDB's key size limits.
 
@@ -107,7 +108,8 @@ The query planner pushes down at most one index:
   sort index range, then sorts matching records in memory.
 - **No usable condition**: falls back to `gsi1` and in-memory filtering/sorting.
 
-String-typed fields (`text`, `email`, `url`, `editor`, `select`) are only
+String-typed fields (`text`, `email`, `url`, `editor`, `select`, `relation`)
+are only
 pushed down for equality with non-numeric string literals. PocketBase compares
 numeric-looking strings numerically in memory (`"9" < "10"`), which byte-ordered
 DynamoDB keys cannot represent consistently with non-numeric strings. Ranges
@@ -161,6 +163,31 @@ never reading partial indexes) and retrying the same schema update, or running
 ```bash
 go run . reindex posts
 ```
+
+## Relations and expand
+
+Relation fields (`"type": "relation"`) require `collectionId` (collection id or
+name, normalized to the id on save). A single relation (`maxSelect` 1 or
+omitted) stores a record id string; a multiple relation (`maxSelect >= 2`)
+stores an array of ids. `minSelect` and `maxSelect` are enforced, referenced
+records must exist when creating/updating a record, and PocketBase's set
+modifiers (`field+`, `+field`, `field-`) are supported for relation fields.
+Deleting a collection referenced by a relation field is rejected with 400;
+deleting a record cascades to referencing records whose relation has
+`cascadeDelete: true`; truncating a collection cascades the same way.
+
+Expand forward relations with `?expand=author,author.org,tags` on record view,
+create, update and list endpoints. Nested expands are returned under each
+expanded record's own `expand` map, max depth is 6, and a target record is only
+expanded when the request actor satisfies its collection's `viewRule` (hidden
+fields and auth email follow the normal response presentation rules).
+Invalid or non-relation expand paths return 400.
+
+Join filters support forward relation paths one relation hop deep, for example
+`author.name = "Ada"` or `tags.name ?= "go"`. The filter engine still evaluates
+all rules and remaining expressions in memory; related records are batch-fetched
+and cached per request. Back-relations (`comments_via_post`) and join filters
+across multiple relation hops are not implemented.
 
 ## Realtime
 
@@ -242,13 +269,15 @@ request on the same client id.
 | POST             | `/api/realtime`                                    | update subscriptions for a connected realtime client          |
 
 Supported field types in record validation: `text`, `email`, `url`, `editor`,
-`number`, `bool`, `date`, `autodate`, `select`, `json`, `relation`, `file`
-(values stored as string arrays; uploads are not implemented), `password`.
+`number`, `bool`, `date`, `autodate`, `select`, `json`, `relation` (single
+value as string or multiple values as arrays; relations validate their target
+collection and record ids), `file` (values stored as string arrays; uploads
+are not implemented), `password`.
 Base and auth collections are supported; view collections are rejected.
 
 Unsupported `fexpr` features return a clear 400 error: functions such as
-`geoDistance`/`strftime`, relation join paths (`rel.field`) and relation
-existence validation.
+`geoDistance`/`strftime`, back-relation paths and relation join paths deeper
+than one hop.
 
 ## Known limitations and next steps
 
@@ -285,6 +314,16 @@ These are deliberate for the first version and are the places to optimize next:
   records first).
 - **Item size.** A record (including JSON fields) must fit DynamoDB's 400 KB
   item limit, lower than PocketBase's default request limits.
+- **Relation joins scale with candidates.** Join filters fetch related
+  records for each candidate (batch reads cached per request), so filtering an
+  unindexed collection by a relation adds DynamoDB read requests per batch of
+  candidates. Index the relation id itself for direct equality pushdown.
+- **Relation cascade scan fallback.** Cascade deletes query an indexed single
+  relation when available; otherwise they scan referencing collections via
+  `gsi1` (eventually consistent on real AWS), so a record written just before
+  a cascade delete can briefly be missed. Back-relations and multi-hop join
+  filters are not implemented (they return 400); nested expand (up to depth 6)
+  is.
 - **Realtime latency and replay.** SSE events arrive through Streams polling
   (default 500 ms) plus stream propagation, usually around 1 second. Delivery
   is at-least-once with in-process dedupe only; crashes can replay an event and
@@ -292,7 +331,7 @@ These are deliberate for the first version and are the places to optimize next:
   options are not applied. Each API instance consumes all shards; set a stable
   unique `DYNAMO_BASE_STREAM_INSTANCE_ID` per instance so checkpoints do not
   share.
-- **Not implemented yet:** relation `expand` and join filters, file
+- **Not implemented yet:** back-relations, multi-hop join filters, file
   uploads to S3, batch transactions (DynamoDB limits them to 100 items),
   OAuth2/OTP/MFA/email verification flows, JS/Go hooks, settings, logs, backups,
   cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
@@ -368,8 +407,9 @@ checkpoint resume. `TestPocketBaseSDK` drives the API through the official
 PocketBase JS SDK (`tests/sdk/run.mjs`): health, superuser auth, collections,
 record CRUD, `pb.filter`, pagination, `fields` projection, API rules, auth
 sign-up, login, refresh, `emailVisibility`, token-based owner access, declared
-indexes, index reconciliation on updates/deletes, cursor pagination and
-realtime subscriptions. It needs the SDK
+ indexes, index reconciliation on updates/deletes, cursor pagination and
+realtime subscriptions, relation validation, expand, join filters, set
+modifiers and cascade deletes. It needs the SDK
 installed and `bun` or `node` on PATH, and is skipped otherwise:
 
 ```bash

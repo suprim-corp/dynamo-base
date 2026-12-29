@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -66,13 +67,31 @@ func buildRecord(col map[string]any, existing, body map[string]any, creating boo
 			continue
 		}
 
-		f, ok := byName[key]
+		fieldKey := key
+		modifier := ""
+		switch {
+		case strings.HasPrefix(key, "+") && len(key) > 1:
+			fieldKey, modifier = key[1:], "prepend"
+		case strings.HasSuffix(key, "+") && len(key) > 1:
+			fieldKey, modifier = key[:len(key)-1], "append"
+		case strings.HasSuffix(key, "-") && len(key) > 1:
+			fieldKey, modifier = key[:len(key)-1], "subtract"
+		}
+		f, ok := byName[fieldKey]
 		if !ok {
 			verr.add(key, "Unknown or invalid field.")
 			continue
 		}
+		if modifier != "" && f.Type != "relation" {
+			verr.add(key, "Unknown or invalid field.")
+			continue
+		}
 		if raw == nil {
-			delete(rec, key)
+			if f.Type == "relation" && f.MinSelect > 0 {
+				verr.add(key, fmt.Sprintf("Must select at least %d records.", f.MinSelect))
+				continue
+			}
+			delete(rec, fieldKey)
 			continue
 		}
 
@@ -181,7 +200,14 @@ func buildRecord(col map[string]any, existing, body map[string]any, creating boo
 				continue
 			}
 			rec[key] = vals
-		case "relation", "file":
+		case "relation":
+			val, msg := buildRelationValue(f, rec[fieldKey], raw, modifier)
+			if msg != "" {
+				verr.add(key, msg)
+				continue
+			}
+			rec[fieldKey] = val
+		case "file":
 			vals, ok := toStringSlice(raw)
 			if !ok {
 				verr.add(key, "Must be a string or an array of strings.")

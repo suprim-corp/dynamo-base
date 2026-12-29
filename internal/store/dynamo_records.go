@@ -66,6 +66,21 @@ func (d *Dynamo) GetRecord(ctx context.Context, collectionID, recordID string) (
 	return decodeData(out.Item, "data")
 }
 
+// GetRecords fetches records by id in batch chunks, strongly consistent and
+// retrying unprocessed keys.
+func (d *Dynamo) GetRecords(ctx context.Context, collectionID string, ids []string) (map[string]map[string]any, error) {
+	seen := make(map[string]bool, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	return d.getRecordsByIDs(ctx, collectionID, unique)
+}
+
 func (d *Dynamo) recordItem(collectionID string, rec map[string]any) (map[string]types.AttributeValue, error) {
 	id := fmt.Sprint(rec["id"])
 	created := fmt.Sprint(rec["created"])

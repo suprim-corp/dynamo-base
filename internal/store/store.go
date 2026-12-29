@@ -97,6 +97,7 @@ type Store interface {
 	ListCollections(ctx context.Context) ([]map[string]any, error)
 
 	GetRecord(ctx context.Context, collectionID, recordID string) (map[string]any, error)
+	GetRecords(ctx context.Context, collectionID string, ids []string) (map[string]map[string]any, error)
 	CreateRecord(ctx context.Context, collectionID string, rec map[string]any, index RecordIndex) error
 	PutRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex) error
 	DeleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex) error
