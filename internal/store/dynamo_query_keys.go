@@ -76,6 +76,9 @@ func indexQueryCondition(q RecordQuery) (pk, sortCond string, names map[string]s
 		return eqIndexPK(q.CollectionID, q.IndexGen, q.Field, enc), "", names, values, false, nil
 
 	case QueryRange:
+		if !q.Ascending {
+			return indexDescRangeCondition(q, names, values)
+		}
 		pk = sortIndexPrefix(q.CollectionID, q.IndexGen, q.Field)
 		if q.EqValue != nil {
 			prefix, err := indexValuePrefix(q.EqValue)
@@ -130,5 +133,63 @@ func indexQueryCondition(q RecordQuery) (pk, sortCond string, names map[string]s
 		}
 	default:
 		return "", "", nil, nil, false, fmt.Errorf("unsupported query mode %q", q.Mode)
+	}
+}
+
+// indexDescRangeCondition translates logical value bounds into key bounds on
+// the descending sort partition. Logical lower bounds become upper sort-key
+// bounds and vice versa; ties within one value stay in created order.
+func indexDescRangeCondition(q RecordQuery, names map[string]string, values map[string]types.AttributeValue) (pk, sortCond string, outNames map[string]string, outValues map[string]types.AttributeValue, empty bool, err error) {
+	pk = sortDescIndexPrefix(q.CollectionID, q.IndexGen, q.Field)
+	if q.EqValue != nil {
+		prefix, err := descIndexValuePrefix(q.EqValue)
+		if err != nil {
+			return "", "", nil, nil, false, err
+		}
+		names["#sk"] = "sk"
+		values[":prefix"] = sAttr(prefix)
+		return pk, "begins_with(#sk, :prefix)", names, values, false, nil
+	}
+
+	var lowKey, highKey string
+	var hasLow, hasHigh bool
+	if q.Upper != nil {
+		prefix, err := descIndexValuePrefix(q.Upper.Value)
+		if err != nil {
+			return "", "", nil, nil, false, err
+		}
+		lowKey = prefix
+		if !q.Upper.Inclusive {
+			lowKey = prefix + "\x7f"
+		}
+		hasLow = true
+		names["#sk"] = "sk"
+		values[":low"] = sAttr(lowKey)
+	}
+	if q.Lower != nil {
+		prefix, err := descIndexValuePrefix(q.Lower.Value)
+		if err != nil {
+			return "", "", nil, nil, false, err
+		}
+		highKey = prefix
+		if q.Lower.Inclusive {
+			highKey = prefix + "\x7f"
+		}
+		hasHigh = true
+		names["#sk"] = "sk"
+		values[":high"] = sAttr(highKey)
+	}
+	switch {
+	case hasLow && hasHigh:
+		if lowKey > highKey {
+			return "", "", nil, nil, true, nil
+		}
+		return pk, "#sk BETWEEN :low AND :high", names, values, false, nil
+	case hasLow:
+		return pk, "#sk >= :low", names, values, false, nil
+	case hasHigh:
+		return pk, "#sk <= :high", names, values, false, nil
+	default:
+		return pk, "", names, values, false, nil
 	}
 }

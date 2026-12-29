@@ -110,3 +110,57 @@ func TestFailedIndexRebuildStaysPendingAndRetryHeals(t *testing.T) {
 		t.Fatalf("stale value still matches after retry: %v, %v", res.Items, err)
 	}
 }
+
+func TestPendingRebuildRetryWithRenameCompletes(t *testing.T) {
+	app, flaky := newCoreTestApp(t)
+	ctx := context.Background()
+
+	col, err := app.CreateCollection(ctx, map[string]any{
+		"name":       "pending_src",
+		"type":       "base",
+		"fields":     []any{map[string]any{"name": "code", "type": "text"}},
+		"listRule":   "",
+		"createRule": "",
+	})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	if _, err := app.CreateRecord(ctx, col, map[string]any{"code": "x"}, nil, nil); err != nil {
+		t.Fatalf("CreateRecord: %v", err)
+	}
+
+	flaky.failNext.Store(true)
+	indexedFields := []any{map[string]any{"name": "code", "type": "text", "indexed": true}}
+	if _, err := app.UpdateCollection(ctx, "pending_src", map[string]any{"fields": indexedFields}); err == nil {
+		t.Fatal("expected simulated rebuild failure")
+	}
+
+	renamed, err := app.UpdateCollection(ctx, "pending_src", map[string]any{
+		"name":   "pending_dst",
+		"fields": indexedFields,
+	})
+	if err != nil {
+		t.Fatalf("retry with rename: %v", err)
+	}
+	if renamed["name"] != "pending_dst" {
+		t.Fatalf("renamed collection name = %v, want pending_dst", renamed["name"])
+	}
+	raw, err := flaky.Store.GetCollection(ctx, "pending_dst")
+	if err != nil {
+		t.Fatalf("GetCollection raw: %v", err)
+	}
+	if raw["indexBuildGen"] != nil {
+		t.Fatalf("pending build marker not cleared: %v", raw["indexBuildGen"])
+	}
+	live, err := app.GetCollection(ctx, "pending_dst")
+	if err != nil {
+		t.Fatalf("GetCollection: %v", err)
+	}
+	if _, err := app.GetCollection(ctx, "pending_src"); err == nil {
+		t.Fatal("old collection name still resolves after rename")
+	}
+	res, err := app.ListRecords(ctx, live, nil, map[string][]string{"filter": {`code = "x"`}, "sort": {"code"}})
+	if err != nil || len(res.Items) != 1 {
+		t.Fatalf("list after rename + rebuild = %v, %v; want one record", res.Items, err)
+	}
+}

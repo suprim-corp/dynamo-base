@@ -110,12 +110,19 @@ func (d *Dynamo) queryIndexPartition(ctx context.Context, q RecordQuery) (Candid
 		keyCond += " AND " + sortCond
 	}
 
+	// The descending partition already encodes descending value order with
+	// ascending created tie-breaks, so it is always scanned forward. The eq
+	// partition orders by created and follows the requested direction.
+	scanForward := true
+	if q.Mode == QueryEq {
+		scanForward = q.Ascending
+	}
 	out, err := d.client.Query(ctx, &dynamodb.QueryInput{
 		TableName:                 aws.String(d.table),
 		KeyConditionExpression:    aws.String(keyCond),
 		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
-		ScanIndexForward:          aws.Bool(q.Ascending),
+		ScanIndexForward:          aws.Bool(scanForward),
 		Limit:                     aws.Int32(indexQueryBatchLimit),
 		ExclusiveStartKey:         startKey,
 		ConsistentRead:            aws.Bool(true),

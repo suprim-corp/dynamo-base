@@ -50,6 +50,10 @@ func sortIndexPrefix(cid, gen, field string) string {
 	return genIndexPrefix(cid, gen, "idxsort", field)
 }
 
+func sortDescIndexPrefix(cid, gen, field string) string {
+	return genIndexPrefix(cid, gen, "idxsortd", field)
+}
+
 func eqIndexPK(cid, gen, field, encodedValue string) string {
 	return eqIndexPrefix(cid, gen, field) + hex.EncodeToString([]byte(encodedValue))
 }
@@ -203,7 +207,8 @@ func encodeIndexNumber(f float64) string {
 	return "n" + hex.EncodeToString(buf)
 }
 
-// indexValuePrefix returns the prefix shared by every sort key holding value.
+// indexValuePrefix returns the prefix shared by every ascending sort key
+// holding value.
 func indexValuePrefix(v any) (string, error) {
 	enc, err := encodeIndexValue(v)
 	if err != nil {
@@ -212,7 +217,38 @@ func indexValuePrefix(v any) (string, error) {
 	return enc + "\x00\x00", nil
 }
 
-func indexSortKey(enc, rid string) string { return enc + "\x00\x00" + rid }
+// encodeDescSortValue reverses the lexicographic order of enc while keeping
+// different values prefix-free. Each byte maps to two printable ASCII bytes
+// in '0'..'?' (inverted nibbles) so keys stay valid UTF-8; a '~' terminator
+// makes a shorter value sort after its longer extensions.
+func encodeDescSortValue(enc string) string {
+	const nibbleBase = 0x30
+	var b strings.Builder
+	b.Grow(len(enc)*2 + 1)
+	for i := range len(enc) {
+		c := enc[i]
+		b.WriteByte(nibbleBase + (15 - c>>4))
+		b.WriteByte(nibbleBase + (15 - c&0x0f))
+	}
+	b.WriteByte('~')
+	return b.String()
+}
+
+func descIndexValuePrefix(v any) (string, error) {
+	enc, err := encodeIndexValue(v)
+	if err != nil {
+		return "", err
+	}
+	return encodeDescSortValue(enc), nil
+}
+
+func indexSortKey(enc, created, rid string) string {
+	return enc + "\x00\x00" + created + "\x00" + rid
+}
+
+func indexDescSortKey(enc, created, rid string) string {
+	return encodeDescSortValue(enc) + created + "\x00" + rid
+}
 
 // buildIndexEntries returns the eq and sort index items for rec in the given
 // generation. Every indexed field gets a sort entry (nil values use the null
@@ -226,7 +262,7 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 	created := fmt.Sprint(rec["created"])
 	gpk := indexGSIPK(cid)
 
-	entries := make([]indexEntry, 0, len(fields)*2)
+	entries := make([]indexEntry, 0, len(fields)*3)
 	for _, field := range fields {
 		var v any
 		var err error
@@ -258,7 +294,7 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 		}
 
 		pk := sortIndexPrefix(cid, gen, field.Name)
-		sk := indexSortKey(enc, rid)
+		sk := indexSortKey(enc, created, rid)
 		entries = append(entries, indexEntry{
 			pk: pk,
 			sk: sk,
@@ -268,6 +304,20 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 				"rid":    sAttr(rid),
 				"gsi1pk": sAttr(gpk),
 				"gsi1sk": sAttr(pk),
+			},
+		})
+
+		descPK := sortDescIndexPrefix(cid, gen, field.Name)
+		descSK := indexDescSortKey(enc, created, rid)
+		entries = append(entries, indexEntry{
+			pk: descPK,
+			sk: descSK,
+			item: map[string]types.AttributeValue{
+				"pk":     sAttr(descPK),
+				"sk":     sAttr(descSK),
+				"rid":    sAttr(rid),
+				"gsi1pk": sAttr(gpk),
+				"gsi1sk": sAttr(descPK),
 			},
 		})
 	}
@@ -286,7 +336,7 @@ func indexEntriesByKey(entries []indexEntry) map[string]indexEntry {
 // indexScopePrefixes are the base table key prefixes for collection index
 // items (all generations), used to clean them up on truncate/delete.
 func indexScopePrefixes(cid string) []string {
-	return []string{"idxeq#" + cid + "#", "idxsort#" + cid + "#"}
+	return []string{"idxeq#" + cid + "#", "idxsort#" + cid + "#", "idxsortd#" + cid + "#"}
 }
 
 func recordScopePrefix(cid string) string { return "record#" + cid + "#" }

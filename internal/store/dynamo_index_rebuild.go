@@ -118,6 +118,7 @@ func (d *Dynamo) DeleteIndexGenerationsExcept(ctx context.Context, collectionID,
 	keepPrefixes := []string{
 		generationPrefix(collectionID, keepGeneration, "idxeq"),
 		generationPrefix(collectionID, keepGeneration, "idxsort"),
+		generationPrefix(collectionID, keepGeneration, "idxsortd"),
 	}
 	var keys []map[string]types.AttributeValue
 	flush := func() error {

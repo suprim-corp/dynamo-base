@@ -148,3 +148,101 @@ func TestIndexedFieldTypeChangeRebuildsOrRejects(t *testing.T) {
 		t.Fatalf("rejected type change altered schema: %v", first)
 	}
 }
+
+func TestRenameWithIndexRebuildCompletes(t *testing.T) {
+	e := newEnv(t)
+	suToken := e.loginSuperuser()
+	status, col := e.do("POST", "/api/collections", suToken, map[string]any{
+		"name":     "rename_src",
+		"type":     "base",
+		"fields":   []any{map[string]any{"name": "title", "type": "text"}},
+		"listRule": "", "viewRule": "", "createRule": "", "updateRule": "", "deleteRule": "",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create collection = %d %v", status, col)
+	}
+	if status, out := e.do("POST", "/api/collections/rename_src/records", "", map[string]any{"title": "hello"}); status != http.StatusOK {
+		t.Fatalf("create record = %d %v", status, out)
+	}
+
+	status, out := e.do("PATCH", "/api/collections/rename_src", suToken, map[string]any{
+		"name":   "rename_dst",
+		"fields": []any{map[string]any{"name": "title", "type": "text", "indexed": true}},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("rename + rebuild = %d %v, want 200", status, out)
+	}
+	if out["name"] != "rename_dst" {
+		t.Fatalf("renamed collection name = %v, want rename_dst", out["name"])
+	}
+	raw, err := e.app.GetCollection(t.Context(), "rename_dst")
+	if err != nil {
+		t.Fatalf("GetCollection raw: %v", err)
+	}
+	if raw["indexBuildGen"] != nil {
+		t.Fatalf("pending build marker left after rename + rebuild: %v", raw["indexBuildGen"])
+	}
+	if status, _ := e.do("GET", "/api/collections/rename_src", suToken, nil); status != http.StatusNotFound {
+		t.Fatalf("old name still resolves: status %d", status)
+	}
+	if status, _ := e.do("GET", "/api/collections/rename_dst", suToken, nil); status != http.StatusOK {
+		t.Fatalf("new name does not resolve: status %d", status)
+	}
+	status, list := e.do("GET", "/api/collections/rename_dst/records?filter="+url.QueryEscape(`title = "hello"`), "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("query renamed collection = %d %v", status, list)
+	}
+	if got := listItemIDs(t, list); len(got) != 1 {
+		t.Fatalf("renamed collection filter returned %v, want one record", got)
+	}
+}
+
+func TestIndexedSortTiesFollowCreatedOrder(t *testing.T) {
+	e := newEnv(t)
+	suToken := e.loginSuperuser()
+	status, col := e.do("POST", "/api/collections", suToken, map[string]any{
+		"name":     "tie_orders",
+		"type":     "base",
+		"fields":   []any{map[string]any{"name": "views", "type": "number", "indexed": true}},
+		"listRule": "", "viewRule": "", "createRule": "", "updateRule": "", "deleteRule": "",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create collection = %d %v", status, col)
+	}
+	for _, rec := range []struct {
+		id    string
+		views int
+	}{
+		{"rec000000000009", 10},
+		{"rec000000000001", 10},
+		{"rec000000000005", 5},
+	} {
+		status, out := e.do("POST", "/api/collections/tie_orders/records", "", map[string]any{"id": rec.id, "views": rec.views})
+		if status != http.StatusOK {
+			t.Fatalf("create %s = %d %v", rec.id, status, out)
+		}
+	}
+	listIDs := func(sort string) []string {
+		t.Helper()
+		status, out := e.do("GET", "/api/collections/tie_orders/records?sort="+url.QueryEscape(sort), "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("list sort=%s = %d %v", sort, status, out)
+		}
+		return listItemIDs(t, out)
+	}
+	assertOrder := func(label string, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", label, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", label, got, want)
+			}
+		}
+	}
+	assertOrder("sort views", listIDs("views"),
+		[]string{"rec000000000005", "rec000000000009", "rec000000000001"})
+	assertOrder("sort -views", listIDs("-views"),
+		[]string{"rec000000000009", "rec000000000001", "rec000000000005"})
+}

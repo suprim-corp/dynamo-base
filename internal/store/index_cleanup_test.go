@@ -73,24 +73,24 @@ func TestIndexEntriesAreCleanedUp(t *testing.T) {
 			t.Fatalf("CreateRecord: %v", err)
 		}
 	}
-	// rec1/rec2: 2 eq + 2 sort each; rec3: 2 sort (nil) only.
-	if got := countIndexItems(t, d, cid); got != 10 {
-		t.Fatalf("index item count after create = %d, want 10", got)
+	// rec1/rec2: 2 eq + 2 asc sort + 2 desc sort each; rec3: 2 fields * 2 sorts (nil) only.
+	if got := countIndexItems(t, d, cid); got != 16 {
+		t.Fatalf("index item count after create = %d, want 16", got)
 	}
 
 	updated := map[string]any{"id": rec1["id"], "created": rec1["created"], "views": "9", "title": "x"}
 	if err := d.PutRecord(ctx, cid, rec1, updated, index); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 10 {
-		t.Fatalf("index item count after update = %d, want 10", got)
+	if got := countIndexItems(t, d, cid); got != 16 {
+		t.Fatalf("index item count after update = %d, want 16", got)
 	}
 
 	if err := d.DeleteRecord(ctx, cid, rec2["id"].(string), rec2, index); err != nil {
 		t.Fatalf("DeleteRecord: %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 6 {
-		t.Fatalf("index item count after delete = %d, want 6", got)
+	if got := countIndexItems(t, d, cid); got != 10 {
+		t.Fatalf("index item count after delete = %d, want 10", got)
 	}
 
 	if err := d.DeleteRecords(ctx, cid); err != nil {
@@ -108,20 +108,20 @@ func TestIndexEntriesAreCleanedUp(t *testing.T) {
 	if _, err := d.RebuildIndexes(ctx, cid, "gen2", []IndexField{{Name: "views", Type: "number"}}); err != nil {
 		t.Fatalf("RebuildIndexes(views): %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 2 {
-		t.Fatalf("index item count after rebuild(views) = %d, want 2", got)
+	if got := countIndexItems(t, d, cid); got != 3 {
+		t.Fatalf("index item count after rebuild(views) = %d, want 3", got)
 	}
 	if _, err := d.RebuildIndexes(ctx, cid, "gen3", []IndexField{{Name: "title", Type: "text"}}); err != nil {
 		t.Fatalf("RebuildIndexes(title): %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 3 {
-		t.Fatalf("index item count after rebuild(title) = %d, want 3 across generations", got)
+	if got := countIndexItems(t, d, cid); got != 5 {
+		t.Fatalf("index item count after rebuild(title) = %d, want 5 across generations", got)
 	}
 	if err := d.DeleteIndexGenerationsExcept(ctx, cid, "gen3"); err != nil {
 		t.Fatalf("DeleteIndexGenerationsExcept: %v", err)
 	}
-	if got := countIndexItems(t, d, cid); got != 1 {
-		t.Fatalf("index item count after cleanup = %d, want 1", got)
+	if got := countIndexItems(t, d, cid); got != 2 {
+		t.Fatalf("index item count after cleanup = %d, want 2", got)
 	}
 	if _, err := d.RebuildIndexes(ctx, cid, "gen4", nil); err != nil {
 		t.Fatalf("RebuildIndexes(nil): %v", err)

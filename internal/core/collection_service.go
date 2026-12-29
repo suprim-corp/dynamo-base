@@ -202,6 +202,9 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 		}
 		ready, _, err := a.rebuildIndexes(ctx, merged, oldName, desiredSig)
 		if err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return nil, &ValidationError{Fields: map[string]string{"name": "The collection name is already in use."}}
+			}
 			return nil, indexValidationError(err)
 		}
 		return presentCollection(ready), nil
@@ -234,6 +237,9 @@ func (a *App) rebuildIndexes(ctx context.Context, col map[string]any, oldName, d
 	if err := a.st.PutCollection(ctx, pending, oldName); err != nil {
 		return nil, 0, err
 	}
+	// The first write may have renamed the collection and moved its name
+	// alias, so the switch write must use the name now stored on the item.
+	currentName := collectionName(pending)
 
 	count, err := a.st.RebuildIndexes(ctx, collectionID(pending), target, indexedFieldSpecs(pending))
 	if err != nil {
@@ -244,7 +250,7 @@ func (a *App) rebuildIndexes(ctx context.Context, col map[string]any, oldName, d
 	ready["indexGen"] = target
 	ready["indexSig"] = desiredSig
 	delete(ready, "indexBuildGen")
-	if err := a.st.PutCollection(ctx, ready, oldName); err != nil {
+	if err := a.st.PutCollection(ctx, ready, currentName); err != nil {
 		return nil, count, err
 	}
 	_ = a.st.DeleteIndexGenerationsExcept(ctx, collectionID(ready), target)

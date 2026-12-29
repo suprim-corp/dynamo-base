@@ -59,7 +59,10 @@ func collectionIsAuth(col map[string]any) bool {
 	return collectionType(col) == CollectionTypeAuth
 }
 
-const maxIndexedFields = 20
+// maxIndexedFields keeps a single record transaction under DynamoDB's
+// 100-action limit: each field can contribute up to 3 index items on create
+// and up to 6 delete/put actions on update, plus the record and guard items.
+const maxIndexedFields = 15
 
 // indexedFields returns the schema field names marked with indexed=true, in
 // schema order.

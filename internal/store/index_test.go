@@ -95,7 +95,7 @@ func TestIndexLifecycleAndQueries(t *testing.T) {
 	descQ := q(store.QueryRange, "views")
 	descQ.Ascending = false
 	assertIDs(t, "views desc", collectCandidates(t, d, descQ),
-		"rec000000000002", "rec000000000003", "rec000000000001", "rec000000000004")
+		"rec000000000002", "rec000000000001", "rec000000000003", "rec000000000004")
 	eqQ := q(store.QueryEq, "title")
 	eqQ.EqValue = "apple"
 	assertIDs(t, "title eq", collectCandidates(t, d, eqQ), "rec000000000002")
