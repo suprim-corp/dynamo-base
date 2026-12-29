@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "dynamo-base-sdk-tests",
+      "devDependencies": {
+        "pocketbase": "^0.30.0",
+      },
+    },
+  },
+  "packages": {
+    "pocketbase": ["pocketbase@0.30.0", "", {}, "sha512-jmNY/uR2OnadUGJlI5ToTa6IB/vWuWV3PJTPl8xFcMI73zk79q1xmvYvOVrQqKjUNcwRm+gOxgL/HSixtm2uZw=="],
+  }
+}

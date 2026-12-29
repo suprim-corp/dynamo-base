@@ -1,0 +1,11 @@
+{
+  "name": "dynamo-base-sdk-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun run.mjs"
+  },
+  "devDependencies": {
+    "pocketbase": "^0.30.0"
+  }
+}
