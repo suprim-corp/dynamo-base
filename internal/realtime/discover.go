@@ -71,7 +71,12 @@ func (c *Consumer) discover(ctx context.Context, initial bool) error {
 			c.finished[shard.ID] = struct{}{}
 			continue
 		}
-		c.shards[shard.ID] = &shardCursor{iterator: iterator, checkpoint: checkpoint, minCreatedAt: minCreatedAt}
+		c.shards[shard.ID] = &shardCursor{
+			iterator:     iterator,
+			checkpoint:   checkpoint,
+			checkpointAt: checkpointUpdated,
+			minCreatedAt: minCreatedAt,
+		}
 		c.followed[shard.ID] = struct{}{}
 	}
 	c.lastDiscovery = time.Now()

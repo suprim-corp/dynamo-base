@@ -250,6 +250,21 @@ func TestOpenShardIteratorTrimmedFallbackAppliesCutoff(t *testing.T) {
 	}
 }
 
+func TestCutoffForUsesLatestCheckpointTime(t *testing.T) {
+	t0 := time.Unix(1700000000, 0)
+	t1 := t0.Add(5 * time.Minute)
+	c := &Consumer{scopeStart: t0, resumeSkew: time.Minute}
+	if got, want := c.cutoffFor(time.Time{}), t0.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("scope cutoff = %v, want %v", got, want)
+	}
+	if got, want := c.cutoffFor(t1), t1.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("checkpoint cutoff = %v, want %v", got, want)
+	}
+	if got, want := c.cutoffFor(t0), t0.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("older checkpoint cutoff = %v, want %v", got, want)
+	}
+}
+
 func TestStreamResetErrorClassification(t *testing.T) {
 	expired := &smithy.GenericAPIError{Code: "ExpiredIteratorException"}
 	trimmed := &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}

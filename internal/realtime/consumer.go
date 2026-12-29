@@ -268,6 +268,7 @@ func (c *Consumer) pollShard(ctx context.Context, id string) error {
 			}
 		} else {
 			st.checkpoint = lastSeq
+			st.checkpointAt = time.Now().UTC()
 		}
 	}
 	if next == "" {

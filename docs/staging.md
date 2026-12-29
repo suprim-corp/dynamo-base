@@ -170,11 +170,11 @@ Run: 2026-12-29 UTC (2026-12-30 local), account `975050036822`,
 region `ap-southeast-1`, branch `feat/aws-staging-verification` (see the PR
 linked from issue #8). Artifacts under `.staging/drill2211745`,
 `.staging/drill3214506` (marker-verified backup drill rerun) and
-`.staging/fulltests2212406` (local only, gitignored).
+`.staging/fulltests2212406`, `.staging/revfinal215056` (local only, gitignored).
 
 | Measurement | Result |
 | --- | --- |
-| Full Go + official SDK suite (`go test ./... -count=1 -timeout 30m`, staging mode) | PASS in 595.93s; API 590.5s, core 218.6s, realtime 76.2s, store 345.9s |
+| Full Go + official SDK suite (`go test ./... -count=1 -timeout 30m`, staging mode) | PASS in 593.44s (latest rerun; initial run 595.93s); API 587.8s, core 218.0s, realtime 78.9s, store 343.9s |
 | Official PocketBase JS SDK steps | 48/48 steps passed (inside API package) |
 | GSI immediate list visibility (`gsi1`, 25 concurrent writes) | 25/25 visible immediately at 0.361s; convergence 0.414s |
 | GSI cascade fallback visibility (1 child) | 1/1 visible immediately at 0.237s; convergence 0.292s |
