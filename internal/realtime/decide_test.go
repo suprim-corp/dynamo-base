@@ -251,17 +251,18 @@ func TestOpenShardIteratorTrimmedFallbackAppliesCutoff(t *testing.T) {
 }
 
 func TestCutoffForUsesLatestCheckpointTime(t *testing.T) {
-	t0 := time.Unix(1700000000, 0)
-	t1 := t0.Add(5 * time.Minute)
-	c := &Consumer{scopeStart: t0, resumeSkew: time.Minute}
-	if got, want := c.cutoffFor(time.Time{}), t0.Add(-time.Minute); !got.Equal(want) {
+	scopeStart := time.Unix(1700000000, 0)
+	olderCheckpoint := scopeStart.Add(-5 * time.Minute)
+	newerCheckpoint := scopeStart.Add(5 * time.Minute)
+	c := &Consumer{scopeStart: scopeStart, resumeSkew: time.Minute}
+	if got, want := c.cutoffFor(time.Time{}), scopeStart.Add(-time.Minute); !got.Equal(want) {
 		t.Fatalf("scope cutoff = %v, want %v", got, want)
 	}
-	if got, want := c.cutoffFor(t1), t1.Add(-time.Minute); !got.Equal(want) {
+	if got, want := c.cutoffFor(newerCheckpoint), newerCheckpoint.Add(-time.Minute); !got.Equal(want) {
 		t.Fatalf("checkpoint cutoff = %v, want %v", got, want)
 	}
-	if got, want := c.cutoffFor(t0), t0.Add(-time.Minute); !got.Equal(want) {
-		t.Fatalf("older checkpoint cutoff = %v, want %v", got, want)
+	if got, want := c.cutoffFor(olderCheckpoint), scopeStart.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("older checkpoint cutoff = %v, want scope cutoff %v", got, want)
 	}
 }
 

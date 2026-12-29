@@ -106,6 +106,7 @@ type Consumer struct {
 	scopeStart    time.Time
 	scopeFresh    bool
 	resumeSkew    time.Duration
+	putCheckpoint func(ctx context.Context, scope, shardID, sequence string) error
 
 	metricsNamespace string
 	metricsWriter    io.Writer
@@ -132,6 +133,7 @@ func NewConsumer(ctx context.Context, d *store.Dynamo, publish Publisher, opts .
 		metricsEvery:  defaultMetricsInterval,
 		lastMetrics:   time.Now(),
 		resumeSkew:    defaultResumeClockSkew,
+		putCheckpoint: d.PutStreamCheckpoint,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -262,7 +264,7 @@ func (c *Consumer) pollShard(ctx context.Context, id string) error {
 		lastSeq = rec.SequenceNumber
 	}
 	if lastSeq != "" && lastSeq != st.checkpoint {
-		if err := c.d.PutStreamCheckpoint(ctx, c.instanceID, id, lastSeq); err != nil {
+		if err := c.putCheckpoint(ctx, c.instanceID, id, lastSeq); err != nil {
 			if ctx.Err() == nil {
 				log.Printf("[realtime] save checkpoint shard=%s: %v", id, err)
 			}
