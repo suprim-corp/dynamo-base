@@ -1,0 +1,102 @@
+package core
+
+import (
+	"fmt"
+	"strings"
+)
+
+func applyAuthDefaults(col map[string]any) {
+	if _, ok := col["authRule"]; !ok {
+		col["authRule"] = ""
+	}
+
+	at, _ := col["authToken"].(map[string]any)
+	if at == nil {
+		at = map[string]any{}
+	}
+	if strVal(at, "secret") == "" {
+		at["secret"] = genSecretKey()
+	}
+	if _, ok := at["duration"]; !ok {
+		at["duration"] = int64(defaultAuthTokenDuration)
+	}
+	col["authToken"] = at
+
+	pa, _ := col["passwordAuth"].(map[string]any)
+	if pa == nil {
+		pa = map[string]any{}
+	}
+	if _, ok := pa["enabled"]; !ok {
+		pa["enabled"] = true
+	}
+	if _, ok := pa["identityFields"]; !ok {
+		pa["identityFields"] = []any{"email"}
+	}
+	col["passwordAuth"] = pa
+}
+
+func validateCollection(col map[string]any) error {
+	verr := newValidationError()
+
+	name := strVal(col, "name")
+	if name == "" || !collectionNamePattern.MatchString(name) {
+		verr.add("name", "Invalid or missing collection name.")
+	} else if strings.HasPrefix(name, "_") && name != SuperusersCollection {
+		verr.add("name", "Collection name is reserved.")
+	}
+
+	typ := collectionType(col)
+	switch typ {
+	case CollectionTypeBase, CollectionTypeAuth:
+	case CollectionTypeView:
+		verr.add("type", "View collections are not supported.")
+	default:
+		verr.add("type", "Unsupported collection type.")
+	}
+
+	for _, key := range append(append([]string{}, ruleKeys...), "authRule") {
+		if v, ok := col[key]; ok && v != nil {
+			if _, isStr := v.(string); !isStr {
+				verr.add(key, "Must be a string or null.")
+			}
+		}
+	}
+
+	fields, ok := col["fields"].([]any)
+	if !ok {
+		verr.add("fields", "Must be an array.")
+	} else {
+		seen := map[string]bool{}
+		for i, el := range fields {
+			fm, ok := el.(map[string]any)
+			if !ok {
+				verr.add("fields", fmt.Sprintf("Field %d must be an object.", i))
+				continue
+			}
+			fname := strVal(fm, "name")
+			ftype := strVal(fm, "type")
+			if fname == "" || !fieldNamePattern.MatchString(fname) {
+				verr.add("fields", fmt.Sprintf("Invalid field name %q.", fname))
+				continue
+			}
+			if ftype == "" {
+				verr.add("fields", fmt.Sprintf("Field %q is missing a type.", fname))
+				continue
+			}
+			if fname == "collectionId" || fname == "collectionName" || fname == "expand" {
+				verr.add("fields", fmt.Sprintf("Field name %q is reserved.", fname))
+				continue
+			}
+			if seen[fname] {
+				verr.add("fields", fmt.Sprintf("Duplicate field name %q.", fname))
+				continue
+			}
+			seen[fname] = true
+		}
+	}
+
+	if !verr.empty() {
+		return verr
+	}
+	return nil
+}

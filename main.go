@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/suprim-corp/dynamo-base/internal/api"
+	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/store"
+)
+
+const usageText = `dynamo-base is a PocketBase-compatible API running on Amazon DynamoDB.
+
+Usage:
+  dynamo-base serve [--http 127.0.0.1:8090]
+  dynamo-base superuser upsert <email> <password>
+
+Environment:
+  DYNAMO_BASE_TABLE     DynamoDB table name (default "dynamo_base")
+  AWS_REGION            AWS region (default "us-east-1")
+  DYNAMO_BASE_ENDPOINT  custom DynamoDB endpoint (e.g. http://localhost:8001)
+  AWS_ACCESS_KEY_ID     AWS credentials (or any other SDK default source)
+  AWS_SECRET_ACCESS_KEY
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return errors.New(usageText)
+	}
+	switch args[0] {
+	case "serve":
+		return runServe(args[1:])
+	case "superuser":
+		return runSuperuser(args[1:])
+	case "help", "-h", "--help":
+		fmt.Print(usageText)
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q\n\n%s", args[0], usageText)
+	}
+}
+
+func loadStore(ctx context.Context) (*store.Dynamo, error) {
+	cfg := store.DynamoConfig{
+		Table:           os.Getenv("DYNAMO_BASE_TABLE"),
+		Region:          os.Getenv("AWS_REGION"),
+		Endpoint:        os.Getenv("DYNAMO_BASE_ENDPOINT"),
+		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+	}
+	if cfg.Endpoint == "" {
+		cfg.Endpoint = os.Getenv("DYNAMO_ENDPOINT")
+	}
+	return store.NewDynamo(ctx, cfg)
+}
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	httpAddr := fs.String("http", "127.0.0.1:8090", "HTTP listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st, err := loadStore(ctx)
+	if err != nil {
+		return err
+	}
+	app := core.New(st)
+
+	srv := &http.Server{
+		Addr:              *httpAddr,
+		Handler:           api.New(app),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("dynamo-base serving on http://%s", *httpAddr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func runSuperuser(args []string) error {
+	const superuserUsage = "usage: dynamo-base superuser upsert <email> <password>"
+	if len(args) != 3 || args[0] != "upsert" {
+		return errors.New(superuserUsage)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	st, err := loadStore(ctx)
+	if err != nil {
+		return err
+	}
+	app := core.New(st)
+
+	if _, err := app.UpsertSuperuser(ctx, args[1], args[2]); err != nil {
+		var verr *core.ValidationError
+		if errors.As(err, &verr) {
+			for field, msg := range verr.Fields {
+				return fmt.Errorf("%s: %s", field, msg)
+			}
+		}
+		return err
+	}
+	fmt.Printf("Successfully saved superuser %q.\n", args[1])
+	return nil
+}

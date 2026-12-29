@@ -1,0 +1,170 @@
+// Package api exposes the PocketBase-compatible HTTP API.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/suprim-corp/dynamo-base/internal/core"
+)
+
+// Server is the HTTP handler for the service.
+type Server struct {
+	app *core.App
+	mux *http.ServeMux
+}
+
+// New constructs a Server with all routes registered.
+func New(app *core.App) *Server {
+	s := &Server{app: app, mux: http.NewServeMux()}
+	s.routes()
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+
+	s.mux.HandleFunc("GET /api/collections", s.handleCollectionsList)
+	s.mux.HandleFunc("POST /api/collections", s.handleCollectionCreate)
+	s.mux.HandleFunc("GET /api/collections/{collection}", s.handleCollectionView)
+	s.mux.HandleFunc("PATCH /api/collections/{collection}", s.handleCollectionUpdate)
+	s.mux.HandleFunc("DELETE /api/collections/{collection}", s.handleCollectionDelete)
+	s.mux.HandleFunc("DELETE /api/collections/{collection}/truncate", s.handleCollectionTruncate)
+
+	s.mux.HandleFunc("GET /api/collections/{collection}/records", s.handleRecordsList)
+	s.mux.HandleFunc("POST /api/collections/{collection}/records", s.handleRecordCreate)
+	s.mux.HandleFunc("GET /api/collections/{collection}/records/{id}", s.handleRecordView)
+	s.mux.HandleFunc("PATCH /api/collections/{collection}/records/{id}", s.handleRecordUpdate)
+	s.mux.HandleFunc("DELETE /api/collections/{collection}/records/{id}", s.handleRecordDelete)
+
+	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-password", s.handleAuthWithPassword)
+	s.mux.HandleFunc("POST /api/collections/{collection}/auth-refresh", s.handleAuthRefresh)
+}
+
+type apiError struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func writeError(w http.ResponseWriter, status int, message string, data any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	writeJSON(w, status, apiError{Status: status, Message: message, Data: data})
+}
+
+func fieldError(message string) map[string]any {
+	return map[string]any{"code": "validation_invalid", "message": message}
+}
+
+// handleError maps core errors to PocketBase-style HTTP errors.
+func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, badRequestMessage string) {
+	var verr *core.ValidationError
+	if errors.As(err, &verr) {
+		data := make(map[string]any, len(verr.Fields))
+		for field, msg := range verr.Fields {
+			data[field] = fieldError(msg)
+		}
+		msg := badRequestMessage
+		if msg == "" {
+			msg = "An error occurred while validating the submitted data."
+		}
+		writeError(w, http.StatusBadRequest, msg, data)
+		return
+	}
+
+	var fe *core.ForbiddenError
+	if errors.As(err, &fe) {
+		writeError(w, http.StatusForbidden, fe.Message, nil)
+		return
+	}
+
+	switch {
+	case errors.Is(err, core.ErrForbidden):
+		writeError(w, http.StatusForbidden, "Only superusers can perform this action.", nil)
+	case errors.Is(err, core.ErrNotFound):
+		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
+	case errors.Is(err, core.ErrAuth):
+		writeError(w, http.StatusBadRequest, "Failed to authenticate.", map[string]any{
+			"identity": fieldError("Failed to authenticate."),
+		})
+	default:
+		log.Printf("[error] %s %s: %v", r.Method, r.URL.Path, err)
+		writeError(w, http.StatusInternalServerError, "Something went wrong while processing your request.", nil)
+	}
+}
+
+func decodeBody(r *http.Request) (map[string]any, error) {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	dec.UseNumber()
+	var body map[string]any
+	if err := dec.Decode(&body); err != nil {
+		if errors.Is(err, io.EOF) {
+			return map[string]any{}, nil
+		}
+		return nil, err
+	}
+	if body == nil {
+		body = map[string]any{}
+	}
+	return body, nil
+}
+
+// actor resolves the Authorization header into an Actor (nil when guest).
+func (s *Server) actor(r *http.Request) *core.Actor {
+	token := authTokenFromRequest(r)
+	if token == "" {
+		return nil
+	}
+	actor, err := s.app.Authenticate(r.Context(), token)
+	if err != nil {
+		return nil
+	}
+	return actor
+}
+
+func authTokenFromRequest(r *http.Request) string {
+	token := r.Header.Get("Authorization")
+	if len(token) > 7 && strings.EqualFold(token[:7], "Bearer ") {
+		return token[7:]
+	}
+	return token
+}
+
+func (s *Server) requireSuperuser(w http.ResponseWriter, r *http.Request) (*core.Actor, bool) {
+	actor := s.actor(r)
+	if actor.IsSuper() {
+		return actor, true
+	}
+	writeError(w, http.StatusForbidden, "Only superusers can access this resource.", nil)
+	return nil, false
+}
+
+// loadCollection resolves the {collection} path value by id or name.
+func (s *Server) loadCollection(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	col, err := s.app.GetCollection(r.Context(), r.PathValue("collection"))
+	if err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "Missing collection context.", nil)
+			return nil, false
+		}
+		s.handleError(w, r, err, "")
+		return nil, false
+	}
+	return col, true
+}
