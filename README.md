@@ -195,9 +195,10 @@ number. Closed historical shards without a checkpoint are skipped. When a
 followed parent shard closes, its child starts at the child's starting sequence
 so live handoff does not replay history. Expired iterators resume after the
 saved checkpoint (or `LATEST` when none); only `TrimmedDataAccessException`
-falls back to `TRIM_HORIZON`. Delivery is at-least-once with a short in-process
-event-id dedupe window: a crash between broadcast and checkpoint save can
-replay an event.
+falls back to `TRIM_HORIZON`, including when opening a shard at startup with a
+checkpoint older than the retention window. Delivery is at-least-once with a
+short in-process event-id dedupe window: a crash between broadcast and
+checkpoint save can replay an event.
 
 SSE connections close after 5 minutes idle or 30 minutes regardless of
 activity, matching PocketBase, and the SDK reconnects. The stream poll interval

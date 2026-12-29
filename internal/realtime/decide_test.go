@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"context"
 	"testing"
 
 	"github.com/aws/smithy-go"
@@ -85,6 +86,95 @@ func TestDecideShardStart(t *testing.T) {
 				t.Fatalf("start = %q seq=%q, want %q seq=%q", start, seq, tt.wantStart, tt.wantSeq)
 			}
 		})
+	}
+}
+
+func TestOpenShardIteratorFallsBackToTrimHorizonWhenSequenceTrimmed(t *testing.T) {
+	trimmedErr := &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}
+	tests := []struct {
+		name             string
+		shard            store.StreamShard
+		checkpoint       string
+		parentFollowed   bool
+		wantFirstSeq     string
+		wantFirstStart   store.StreamStart
+		wantFallbackSeq  string
+		wantFallbackType store.StreamStart
+		wantCheckpoint   string
+	}{
+		{
+			name:             "trimmed checkpoint falls back to trim horizon",
+			shard:            store.StreamShard{ID: "shard-1"},
+			checkpoint:       "old-checkpoint",
+			wantFirstSeq:     "old-checkpoint",
+			wantFirstStart:   store.StreamStartAfterSequence,
+			wantFallbackSeq:  "",
+			wantFallbackType: store.StreamStartTrimHorizon,
+			wantCheckpoint:   "",
+		},
+		{
+			name:             "stale child starting sequence falls back to trim horizon",
+			shard:            store.StreamShard{ID: "child-1", ParentID: "parent-1", StartingSequenceNumber: "stale-start"},
+			parentFollowed:   true,
+			wantFirstSeq:     "stale-start",
+			wantFirstStart:   store.StreamStartAtSequence,
+			wantFallbackSeq:  "",
+			wantFallbackType: store.StreamStartTrimHorizon,
+			wantCheckpoint:   "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []struct {
+				seq   string
+				start store.StreamStart
+			}
+			get := func(_ context.Context, shardID, sequence string, start store.StreamStart) (string, error) {
+				if shardID != tt.shard.ID {
+					t.Fatalf("shardID = %q, want %q", shardID, tt.shard.ID)
+				}
+				calls = append(calls, struct {
+					seq   string
+					start store.StreamStart
+				}{sequence, start})
+				if start != store.StreamStartTrimHorizon {
+					return "", trimmedErr
+				}
+				return "trim-horizon-iterator", nil
+			}
+			iterator, checkpoint, skip, err := openShardIterator(context.Background(), tt.shard, tt.checkpoint, tt.parentFollowed, get)
+			if err != nil {
+				t.Fatalf("openShardIterator error: %v", err)
+			}
+			if skip {
+				t.Fatal("openShardIterator skipped shard, want fallback")
+			}
+			if iterator != "trim-horizon-iterator" {
+				t.Fatalf("iterator = %q", iterator)
+			}
+			if checkpoint != tt.wantCheckpoint {
+				t.Fatalf("checkpoint = %q, want %q", checkpoint, tt.wantCheckpoint)
+			}
+			if len(calls) != 2 {
+				t.Fatalf("calls = %+v, want first attempt + fallback", calls)
+			}
+			if calls[0].start != tt.wantFirstStart || calls[0].seq != tt.wantFirstSeq {
+				t.Fatalf("first call = %+v, want %q %q", calls[0], tt.wantFirstStart, tt.wantFirstSeq)
+			}
+			if calls[1].start != tt.wantFallbackType || calls[1].seq != tt.wantFallbackSeq {
+				t.Fatalf("fallback call = %+v, want %q %q", calls[1], tt.wantFallbackType, tt.wantFallbackSeq)
+			}
+		})
+	}
+}
+
+func TestOpenShardIteratorDoesNotLoopOnTrimmedTrimHorizon(t *testing.T) {
+	get := func(context.Context, string, string, store.StreamStart) (string, error) {
+		return "", &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}
+	}
+	_, _, _, err := openShardIterator(context.Background(), store.StreamShard{ID: "shard-1"}, "", false, get)
+	if err == nil {
+		t.Fatal("expected error when TRIM_HORIZON itself is trimmed")
 	}
 }
 

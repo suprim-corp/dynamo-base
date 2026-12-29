@@ -52,17 +52,32 @@ func (d *Dynamo) ensureStream(ctx context.Context) error {
 	return d.waitStreamReady(ctx)
 }
 
+func streamDisabledAndTableActive(table *types.TableDescription) bool {
+	if table == nil || table.TableStatus != types.TableStatusActive {
+		return false
+	}
+	spec := table.StreamSpecification
+	return spec == nil || !aws.ToBool(spec.StreamEnabled)
+}
+
+func streamReadyAndTableActive(table *types.TableDescription) bool {
+	if table == nil || table.TableStatus != types.TableStatusActive {
+		return false
+	}
+	spec := table.StreamSpecification
+	return spec != nil && aws.ToBool(spec.StreamEnabled) &&
+		spec.StreamViewType == types.StreamViewTypeNewAndOldImages &&
+		aws.ToString(table.LatestStreamArn) != ""
+}
+
 func (d *Dynamo) waitStreamDisabled(ctx context.Context) error {
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: aws.String(d.table),
 		})
-		if err == nil && out.Table != nil {
-			spec := out.Table.StreamSpecification
-			if spec == nil || !aws.ToBool(spec.StreamEnabled) {
-				return nil
-			}
+		if err == nil && streamDisabledAndTableActive(out.Table) {
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("stream for table %q did not become disabled in time", d.table)
@@ -81,13 +96,8 @@ func (d *Dynamo) waitStreamReady(ctx context.Context) error {
 		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: aws.String(d.table),
 		})
-		if err == nil && out.Table != nil {
-			spec := out.Table.StreamSpecification
-			if spec != nil && aws.ToBool(spec.StreamEnabled) &&
-				spec.StreamViewType == types.StreamViewTypeNewAndOldImages &&
-				aws.ToString(out.Table.LatestStreamArn) != "" {
-				return nil
-			}
+		if err == nil && streamReadyAndTableActive(out.Table) {
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("stream for table %q did not become ready in time", d.table)

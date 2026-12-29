@@ -60,20 +60,45 @@ func (c *Consumer) discover(ctx context.Context, initial bool) error {
 			return err
 		}
 		_, parentFollowed := c.followed[shard.ParentID]
-		start, seq, skip := decideShardStart(shard, checkpoint, parentFollowed)
+		iterator, checkpoint, skip, err := openShardIterator(ctx, shard, checkpoint, parentFollowed, c.d.StreamShardIterator)
+		if err != nil {
+			return err
+		}
 		if skip {
 			c.finished[shard.ID] = struct{}{}
 			continue
-		}
-		iterator, err := c.d.StreamShardIterator(ctx, shard.ID, seq, start)
-		if err != nil {
-			return err
 		}
 		c.shards[shard.ID] = &shardCursor{iterator: iterator, checkpoint: checkpoint}
 		c.followed[shard.ID] = struct{}{}
 	}
 	c.lastDiscovery = time.Now()
 	return nil
+}
+
+type shardIteratorFunc func(ctx context.Context, shardID, sequence string, start store.StreamStart) (string, error)
+
+// openShardIterator creates an iterator for a discovered shard. A sequence
+// that has already fallen out of the 24h retention window (old checkpoint or
+// stale child starting sequence) makes GetShardIterator throw
+// TrimmedDataAccessException; fall back to TRIM_HORIZON for that shard so
+// discovery continues instead of aborting startup.
+func openShardIterator(ctx context.Context, shard store.StreamShard, checkpoint string, parentFollowed bool, get shardIteratorFunc) (string, string, bool, error) {
+	start, seq, skip := decideShardStart(shard, checkpoint, parentFollowed)
+	if skip {
+		return "", checkpoint, true, nil
+	}
+	iterator, err := get(ctx, shard.ID, seq, start)
+	if err != nil && isTrimmedAccessError(err) && start != store.StreamStartTrimHorizon {
+		log.Printf("[realtime] trimmed sequence for shard %s; falling back to TRIM_HORIZON: %v", shard.ID, err)
+		iterator, err = get(ctx, shard.ID, "", store.StreamStartTrimHorizon)
+		if err == nil {
+			checkpoint = ""
+		}
+	}
+	if err != nil {
+		return "", checkpoint, false, err
+	}
+	return iterator, checkpoint, false, nil
 }
 
 // decideShardStart chooses how a shard should be opened. It returns skip=true
