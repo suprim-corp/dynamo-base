@@ -47,6 +47,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-password", s.handleAuthWithPassword)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-refresh", s.handleAuthRefresh)
+
+	s.mux.HandleFunc("GET /api/realtime", s.handleRealtimeConnect)
+	s.mux.HandleFunc("POST /api/realtime", s.handleRealtimeSubscribe)
 }
 
 type apiError struct {

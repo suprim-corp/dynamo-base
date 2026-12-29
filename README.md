@@ -3,9 +3,10 @@
 A PocketBase-compatible backend API that stores its data in Amazon DynamoDB.
 
 It is a single Go binary exposing the PocketBase REST contract subset for
-collections, records, API rules, password auth and superusers. It uses
-PocketBase's `fexpr` filter grammar, JWT claims/signing-key layout, bcrypt
-passwords, 15-character IDs, datetime format and search response envelope.
+collections, records, API rules, password auth, superusers and realtime SSE.
+It uses PocketBase's `fexpr` filter grammar, JWT claims/signing-key layout,
+bcrypt passwords, 15-character IDs, datetime format and search response
+envelope.
 
 ## Why not a PocketBase fork
 
@@ -39,6 +40,7 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 | Eq index entry        | `idxeq#<collectionId>#<gen>#<field>#<hex(encoded value)>`   | `<created>#<recordId>`                   | `rid`                                                                                                              |
 | Asc sort index entry  | `idxsort#<collectionId>#<gen>#<field>`                      | `<encoded value>\0\0<created>\0<recordId>` | `rid`                                                                                                              |
 | Desc sort index entry | `idxsortd#<collectionId>#<gen>#<field>`                     | `<encoded value>\0\0<inverted tie suffix>` | `rid`                                                                                                              |
+| Stream checkpoint     | `stream_checkpoint#<scope>#<shardId>`                       | `meta`                                   | `seq`, `updated`                                                                                                   |
 
 - Collection creation, rename and deletion update metadata and the name alias in
   a single `TransactWriteItems` call with condition expressions for uniqueness.
@@ -72,6 +74,9 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 - Collection truncation and deletion scan the base table with strong
   consistency and remove all index generations.
 - Listing with no usable index queries `gsi1` ordered by `created` + id.
+- The table has DynamoDB Streams enabled with `NEW_AND_OLD_IMAGES`; the
+  realtime consumer reads record-level changes and filters out metadata, index
+  and checkpoint items.
 - `totalItems` comes from the matched records, matching PocketBase's pagination
   envelope (`page`, `perPage`, `totalItems`, `totalPages`); `skipTotal=1`
   returns `-1` totals like PocketBase.
@@ -157,6 +162,46 @@ never reading partial indexes) and retrying the same schema update, or running
 go run . reindex posts
 ```
 
+## Realtime
+
+`GET /api/realtime` opens an SSE connection and immediately emits `PB_CONNECT`
+with the connection id and `{"clientId":"..."}`. The client then replaces its
+subscriptions with `POST /api/realtime`:
+
+```json
+{"clientId":"...","subscriptions":["posts/*","posts/<recordId>","<collectionId>/*"]}
+```
+
+- Topic syntax matches the PocketBase JS SDK: `<collectionIdOrName>/<recordId or *>`;
+  a bare collection key is treated as `*`. Subscription query options are kept
+  for event names but not applied to record projection.
+- Wildcard (`*`) subscriptions are authorized with `listRule`; record-specific
+  subscriptions use `viewRule`. Records missing or hidden by rules are not
+  delivered.
+- A guest connection may upgrade to an authenticated identity on subscribe;
+  switching to a different authenticated identity returns 403. Subscribe
+  requests must come from the same IP as the SSE connection.
+- Event payloads are `{"action":"create|update|delete","record":{...}}`, with
+  hidden fields, `password`/`tokenKey` and `emailVisibility` filtered the same
+  way as REST responses. Rotating an auth record's `tokenKey`, deleting an auth
+  record, changing an auth collection's secret or deleting the collection
+  clears affected connected auth state.
+
+The server runs a DynamoDB Streams consumer and publishes record-level changes
+(collection metadata, index entries and checkpoints are ignored). Checkpoints
+are stored per consumer scope and shard. The first start for a scope begins at
+`LATEST` (no historical replay); restarts resume after the saved sequence
+number. After resharding, child shards are read from `TRIM_HORIZON` once the
+parent shard closes. Delivery is at-least-once with a short in-process event-id
+dedupe window: a crash between broadcast and checkpoint save can replay an
+event.
+
+SSE connections close after 5 minutes idle or 30 minutes regardless of
+activity, matching PocketBase, and the SDK reconnects. The stream poll interval
+defaults to 500 ms. `GET /api/realtime` cannot carry an Authorization header
+from browser `EventSource`; authentication is applied by the POST subscribe
+request on the same client id.
+
 ## Request flow
 
 1. `Authorization` token is verified with HS256. The signing key is
@@ -189,6 +234,8 @@ go run . reindex posts
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}`                                     |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
 | POST             | `/api/collections/_superusers/auth-with-password`  | superuser login                                               |
+| GET              | `/api/realtime`                                    | SSE connection; emits `PB_CONNECT` and subscribed events      |
+| POST             | `/api/realtime`                                    | update subscriptions for a connected realtime client          |
 
 Supported field types in record validation: `text`, `email`, `url`, `editor`,
 `number`, `bool`, `date`, `autodate`, `select`, `json`, `relation`, `file`
@@ -234,8 +281,14 @@ These are deliberate for the first version and are the places to optimize next:
   records first).
 - **Item size.** A record (including JSON fields) must fit DynamoDB's 400 KB
   item limit, lower than PocketBase's default request limits.
-- **Not implemented yet:** realtime SSE (needs DynamoDB Streams + WebSocket or
-  a long-running Streams consumer), relation `expand` and join filters, file
+- **Realtime latency and replay.** SSE events arrive through Streams polling
+  (default 500 ms) plus stream propagation, usually around 1 second. Delivery
+  is at-least-once with in-process dedupe only; crashes can replay an event and
+  disconnected clients do not receive missed history. Subscription query
+  options are not applied. Each API instance consumes all shards; set a stable
+  unique `DYNAMO_BASE_STREAM_INSTANCE_ID` per instance so checkpoints do not
+  share.
+- **Not implemented yet:** relation `expand` and join filters, file
   uploads to S3, batch transactions (DynamoDB limits them to 100 items),
   OAuth2/OTP/MFA/email verification flows, JS/Go hooks, settings, logs, backups,
   cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
@@ -248,9 +301,13 @@ These are deliberate for the first version and are the places to optimize next:
 | `AWS_REGION`                                  | `us-east-1`   | DynamoDB region                                                                       |
 | `DYNAMO_BASE_ENDPOINT`                        | -             | custom endpoint, e.g. DynamoDB Local                                                  |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | SDK chain     | credentials; with a custom endpoint and no env keys, local dummy credentials are used |
+| `DYNAMO_BASE_STREAM_INSTANCE_ID`              | `default`     | checkpoint scope for the realtime stream consumer; unique and stable per API instance |
 
-The table is created automatically (on-demand billing, `gsi1`) when it does not
-exist.
+The table is created automatically (on-demand billing, `gsi1`, DynamoDB
+Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
+without the stream gets it enabled on startup. Enabling it needs
+`dynamodb:UpdateTable` once; the consumer needs `dynamodb:DescribeStream`,
+`dynamodb:GetShardIterator` and `dynamodb:GetRecords`.
 
 ## Quick start (DynamoDB Local)
 
@@ -299,11 +356,14 @@ DYNAMO_BASE_ENDPOINT=http://localhost:8001 go test ./... -count=1
 The integration tests are skipped when `DYNAMO_BASE_ENDPOINT` is unset. Each
 test run uses a unique table name.
 
-`TestPocketBaseSDK` drives the API through the official PocketBase JS SDK
-(`tests/sdk/run.mjs`): health, superuser auth, collections, record CRUD,
-`pb.filter`, pagination, `fields` projection, API rules, auth sign-up, login,
-refresh, `emailVisibility`, token-based owner access, declared indexes, index
-reconciliation on updates/deletes, and cursor pagination. It needs the SDK
+Realtime integration tests use DynamoDB Streams from DynamoDB Local and cover
+SSE connect/subscribe, lifecycle events, rule filtering, validation and
+checkpoint resume. `TestPocketBaseSDK` drives the API through the official
+PocketBase JS SDK (`tests/sdk/run.mjs`): health, superuser auth, collections,
+record CRUD, `pb.filter`, pagination, `fields` projection, API rules, auth
+sign-up, login, refresh, `emailVisibility`, token-based owner access, declared
+indexes, index reconciliation on updates/deletes, cursor pagination and
+realtime subscriptions. It needs the SDK
 installed and `bun` or `node` on PATH, and is skipped otherwise:
 
 ```bash

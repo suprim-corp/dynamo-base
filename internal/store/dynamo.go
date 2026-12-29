@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 )
 
 const (
@@ -45,8 +46,10 @@ type DynamoConfig struct {
 //
 // Index items carry no GSI attributes; cleanup scans the base table by pk.
 type Dynamo struct {
-	table  string
-	client *dynamodb.Client
+	table        string
+	client       *dynamodb.Client
+	streamClient *dynamodbstreams.Client
+	streamARN    string
 }
 
 // NewDynamo constructs the client and ensures the backing table exists.
@@ -83,8 +86,13 @@ func NewDynamo(ctx context.Context, cfg DynamoConfig) (*Dynamo, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 	})
+	streamClient := dynamodbstreams.NewFromConfig(awsCfg, func(o *dynamodbstreams.Options) {
+		if cfg.Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+	})
 
-	d := &Dynamo{table: cfg.Table, client: client}
+	d := &Dynamo{table: cfg.Table, client: client, streamClient: streamClient}
 	if err := d.EnsureTable(ctx); err != nil {
 		return nil, err
 	}
@@ -97,7 +105,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		TableName: aws.String(d.table),
 	})
 	if err == nil {
-		return nil
+		return d.ensureStream(ctx)
 	}
 	var notFound *types.ResourceNotFoundException
 	if !errors.As(err, &notFound) {
@@ -131,6 +139,10 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		KeySchema:              keySchema,
 		GlobalSecondaryIndexes: gsis,
 		BillingMode:            types.BillingModePayPerRequest,
+		StreamSpecification: &types.StreamSpecification{
+			StreamEnabled:  aws.Bool(true),
+			StreamViewType: types.StreamViewTypeNewAndOldImages,
+		},
 	})
 	if err != nil {
 		var inUse *types.ResourceInUseException
@@ -145,10 +157,62 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 			TableName: aws.String(d.table),
 		})
 		if derr == nil && out.Table != nil && out.Table.TableStatus == types.TableStatusActive {
-			return nil
+			return d.ensureStream(ctx)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("table %q did not become active in time", d.table)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// ensureStream enables DynamoDB Streams with NEW_AND_OLD_IMAGES when needed
+// and records the latest stream ARN for the consumer.
+func (d *Dynamo) ensureStream(ctx context.Context) error {
+	out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
+		TableName: aws.String(d.table),
+	})
+	if err != nil {
+		return fmt.Errorf("describe table %q: %w", d.table, err)
+	}
+	tbl := out.Table
+	enabled := tbl.StreamSpecification != nil && aws.ToBool(tbl.StreamSpecification.StreamEnabled)
+	correctView := tbl.StreamSpecification != nil &&
+		tbl.StreamSpecification.StreamViewType == types.StreamViewTypeNewAndOldImages
+	if !enabled || !correctView {
+		_, err = d.client.UpdateTable(ctx, &dynamodb.UpdateTableInput{
+			TableName: aws.String(d.table),
+			StreamSpecification: &types.StreamSpecification{
+				StreamEnabled:  aws.Bool(true),
+				StreamViewType: types.StreamViewTypeNewAndOldImages,
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("enable stream on table %q: %w", d.table, err)
+		}
+	}
+
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		out, err := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
+			TableName: aws.String(d.table),
+		})
+		if err == nil && out.Table != nil {
+			enabled := out.Table.StreamSpecification != nil &&
+				aws.ToBool(out.Table.StreamSpecification.StreamEnabled)
+			correctView := out.Table.StreamSpecification != nil &&
+				out.Table.StreamSpecification.StreamViewType == types.StreamViewTypeNewAndOldImages
+			if enabled && correctView && aws.ToString(out.Table.LatestStreamArn) != "" {
+				d.streamARN = aws.ToString(out.Table.LatestStreamArn)
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("stream for table %q did not become ready in time", d.table)
 		}
 		select {
 		case <-ctx.Done():
