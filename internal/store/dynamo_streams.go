@@ -8,7 +8,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	streamtypes "github.com/aws/aws-sdk-go-v2/service/dynamodbstreams/types"
 )
@@ -47,6 +46,8 @@ type StreamRecord struct {
 	RecordID       string
 	NewRecord      map[string]any
 	OldRecord      map[string]any
+	// CreatedAt is DynamoDB's approximate event timestamp for lag metrics.
+	CreatedAt time.Time
 }
 
 // StreamARN returns the table's current stream ARN. It always asks the table
@@ -175,47 +176,4 @@ func (d *Dynamo) GetStreamRecords(ctx context.Context, iterator string) ([]Strea
 		}
 	}
 	return out, aws.ToString(res.NextShardIterator), nil
-}
-
-// GetStreamCheckpoint returns the last processed sequence number for a shard
-// within a consumer instance scope.
-func (d *Dynamo) GetStreamCheckpoint(ctx context.Context, scope, shardID string) (string, error) {
-	out, err := d.client.GetItem(ctx, &dynamodb.GetItemInput{
-		TableName: aws.String(d.table),
-		Key: map[string]types.AttributeValue{
-			"pk": sAttr(streamCheckpointPK(scope, shardID)),
-			"sk": sAttr(metaSK),
-		},
-		ConsistentRead: aws.Bool(true),
-	})
-	if err != nil {
-		return "", err
-	}
-	if len(out.Item) == 0 {
-		return "", ErrNotFound
-	}
-	seq := attrString(out.Item, "seq")
-	if seq == "" {
-		return "", ErrNotFound
-	}
-	return seq, nil
-}
-
-// PutStreamCheckpoint saves the last processed sequence number for a shard
-// within a consumer instance scope.
-func (d *Dynamo) PutStreamCheckpoint(ctx context.Context, scope, shardID, sequence string) error {
-	_, err := d.client.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName: aws.String(d.table),
-		Item: map[string]types.AttributeValue{
-			"pk":      sAttr(streamCheckpointPK(scope, shardID)),
-			"sk":      sAttr(metaSK),
-			"seq":     sAttr(sequence),
-			"updated": sAttr(time.Now().UTC().Format("2006-01-02 15:04:05.000Z")),
-		},
-	})
-	return err
-}
-
-func streamCheckpointPK(scope, shardID string) string {
-	return "stream_checkpoint#" + scope + "#" + shardID
 }

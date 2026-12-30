@@ -3,28 +3,15 @@ package core_test
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/core"
-	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 func TestTruncateCascadeRetryAfterPartialFailure(t *testing.T) {
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
 	ctx := context.Background()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_cascade_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := testdynamo.New(t, "dynamo_base_core_cascade")
 	wrapped := &deleteSecondStore{Store: d}
 	app := core.New(wrapped)
 	authors, err := app.CreateCollection(ctx, map[string]any{

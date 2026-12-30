@@ -3,14 +3,13 @@ package realtime_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 type publishedEvent struct {
@@ -21,20 +20,7 @@ type publishedEvent struct {
 
 func newStreamTestStore(t *testing.T) *store.Dynamo {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping realtime consumer integration test")
-	}
-	ctx := context.Background()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_rt_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatalf("NewDynamo: %v", err)
-	}
-	return d
+	return testdynamo.New(t, "dynamo_base_rt")
 }
 
 func startConsumer(t *testing.T, d *store.Dynamo, events chan<- publishedEvent) (context.CancelFunc, <-chan struct{}) {
@@ -72,18 +58,23 @@ func nextEvent(t *testing.T, events <-chan publishedEvent, timeout time.Duration
 	return publishedEvent{}
 }
 
-func waitCheckpoint(t *testing.T, d *store.Dynamo, shardID string) string {
+func waitCheckpoint(t *testing.T, d *store.Dynamo) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
-		seq, err := d.GetStreamCheckpoint(context.Background(), "default", shardID)
-		if err == nil && seq != "" {
-			return seq
+		shards, shardErr := d.DescribeStreamShards(context.Background())
+		if shardErr == nil {
+			for _, shard := range shards {
+				seq, err := d.GetStreamCheckpoint(context.Background(), "default", shard.ID)
+				if err == nil && seq != "" {
+					return seq
+				}
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("checkpoint not saved: err=%v", err)
+			t.Fatalf("checkpoint not saved: shards=%v err=%v", shards, shardErr)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
@@ -91,23 +82,17 @@ func TestConsumerResumesFromCheckpointWithoutReplaying(t *testing.T) {
 	d := newStreamTestStore(t)
 	ctx := context.Background()
 	const cid = "cidrt0000000001"
-	shards, err := d.DescribeStreamShards(ctx)
-	if err != nil || len(shards) == 0 {
-		t.Fatalf("DescribeStreamShards = %v, %v", shards, err)
-	}
-	shardID := shards[0].ID
-
 	events1 := make(chan publishedEvent, 16)
 	cancel1, done1 := startConsumer(t, d, events1)
 	rec1 := map[string]any{"id": "recrt0000000001", "created": "2026-01-01 00:00:01.000Z", "title": "first"}
 	if err := d.CreateRecord(ctx, cid, rec1, store.RecordIndex{}); err != nil {
 		t.Fatalf("CreateRecord first: %v", err)
 	}
-	ev := nextEvent(t, events1, 5*time.Second)
+	ev := nextEvent(t, events1, 30*time.Second)
 	if ev.action != "create" || ev.record["title"] != "first" {
 		t.Fatalf("first event = %+v", ev)
 	}
-	checkpoint1 := waitCheckpoint(t, d, shardID)
+	checkpoint1 := waitCheckpoint(t, d)
 	cancel1()
 	<-done1
 
@@ -122,7 +107,7 @@ func TestConsumerResumesFromCheckpointWithoutReplaying(t *testing.T) {
 		cancel2()
 		<-done2
 	}()
-	ev = nextEvent(t, events2, 5*time.Second)
+	ev = nextEvent(t, events2, 30*time.Second)
 	if ev.action != "create" || ev.record["title"] != "second" {
 		t.Fatalf("resumed event = %+v, want second create (checkpoint %s)", ev, checkpoint1)
 	}
@@ -161,7 +146,7 @@ func TestConsumerRetriesPublishErrorWithoutDroppingBatch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("publish was not attempted")
 	}
-	ev := nextEvent(t, events, 5*time.Second)
+	ev := nextEvent(t, events, 30*time.Second)
 	if ev.action != "create" || ev.record["title"] != "retry" {
 		t.Fatalf("event after retry = %+v", ev)
 	}

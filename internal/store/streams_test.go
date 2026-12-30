@@ -2,38 +2,25 @@ package store_test
 
 import (
 	"context"
-	"os"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 func rawDynamoClient(t *testing.T) *dynamodb.Client {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB stream test")
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(context.Background(),
-		awsconfig.WithRegion("us-east-1"),
-		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("local", "local", "")))
-	if err != nil {
-		t.Fatalf("load AWS config: %v", err)
-	}
-	return dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) {
-		o.BaseEndpoint = aws.String(endpoint)
-	})
+	return testdynamo.RawClient(t)
 }
 
 func waitTableActive(t *testing.T, client *dynamodb.Client, table string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		out, err := client.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
 			TableName: aws.String(table),
@@ -51,7 +38,7 @@ func waitTableActive(t *testing.T, client *dynamodb.Client, table string) {
 func TestNewDynamoFixesExistingStreamViewType(t *testing.T) {
 	client := rawDynamoClient(t)
 	ctx := context.Background()
-	table := "dynamo_base_stream_view_" + randomSuffix()
+	table := testdynamo.TableName("dynamo_base_stream_view")
 	_, err := client.CreateTable(ctx, &dynamodb.CreateTableInput{
 		TableName: aws.String(table),
 		AttributeDefinitions: []types.AttributeDefinition{
@@ -76,11 +63,9 @@ func TestNewDynamoFixesExistingStreamViewType(t *testing.T) {
 	})
 	waitTableActive(t, client, table)
 
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    table,
-		Region:   "us-east-1",
-		Endpoint: os.Getenv("DYNAMO_BASE_ENDPOINT"),
-	})
+	cfg := testdynamo.Config(t)
+	cfg.Table = table
+	d, err := store.NewDynamo(ctx, cfg)
 	if err != nil {
 		t.Fatalf("NewDynamo with existing KEYS_ONLY stream: %v", err)
 	}
@@ -102,18 +87,8 @@ func TestNewDynamoFixesExistingStreamViewType(t *testing.T) {
 func TestStreamARNRefreshesAfterExternalStreamChange(t *testing.T) {
 	client := rawDynamoClient(t)
 	ctx := context.Background()
-	table := "dynamo_base_stream_arn_" + randomSuffix()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    table,
-		Region:   "us-east-1",
-		Endpoint: os.Getenv("DYNAMO_BASE_ENDPOINT"),
-	})
-	if err != nil {
-		t.Fatalf("NewDynamo: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = client.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(table)})
-	})
+	d := testdynamo.New(t, "dynamo_base_stream_arn")
+	table := d.TableName()
 	arn1, err := d.StreamARN(ctx)
 	if err != nil || arn1 == "" {
 		t.Fatalf("initial StreamARN = %q, %v", arn1, err)
@@ -132,14 +107,22 @@ func TestStreamARNRefreshesAfterExternalStreamChange(t *testing.T) {
 		t.Fatalf("StreamARN after external disable = %q, want error", arn)
 	}
 
-	if _, err := client.UpdateTable(ctx, &dynamodb.UpdateTableInput{
-		TableName: aws.String(table),
-		StreamSpecification: &types.StreamSpecification{
-			StreamEnabled:  aws.Bool(true),
-			StreamViewType: types.StreamViewTypeNewAndOldImages,
-		},
-	}); err != nil {
-		t.Fatalf("enable stream: %v", err)
+	enableDeadline := time.Now().Add(5 * time.Minute)
+	for {
+		_, err := client.UpdateTable(ctx, &dynamodb.UpdateTableInput{
+			TableName: aws.String(table),
+			StreamSpecification: &types.StreamSpecification{
+				StreamEnabled:  aws.Bool(true),
+				StreamViewType: types.StreamViewTypeNewAndOldImages,
+			},
+		})
+		if err == nil {
+			break
+		}
+		if !errors.As(err, new(*types.ResourceInUseException)) || time.Now().After(enableDeadline) {
+			t.Fatalf("enable stream: %v", err)
+		}
+		time.Sleep(time.Second)
 	}
 	waitForStream(t, client, table, true)
 	arn2, err := d.StreamARN(ctx)
@@ -150,7 +133,7 @@ func TestStreamARNRefreshesAfterExternalStreamChange(t *testing.T) {
 
 func waitForStream(t *testing.T, client *dynamodb.Client, table string, enabled bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		out, err := client.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
 			TableName: aws.String(table),
@@ -158,7 +141,7 @@ func waitForStream(t *testing.T, client *dynamodb.Client, table string, enabled 
 		if err == nil && out.Table != nil {
 			spec := out.Table.StreamSpecification
 			actual := spec != nil && aws.ToBool(spec.StreamEnabled)
-			ready := actual == enabled
+			ready := out.Table.TableStatus == types.TableStatusActive && actual == enabled
 			if enabled && ready {
 				ready = aws.ToString(out.Table.LatestStreamArn) != ""
 			}

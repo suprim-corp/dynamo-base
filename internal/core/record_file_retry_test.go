@@ -3,15 +3,13 @@ package core_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 type conflictOnceStore struct {
@@ -27,19 +25,8 @@ func (s *conflictOnceStore) PutRecordIfRev(ctx context.Context, collectionID str
 }
 
 func TestUpdateRecordFileRetryOnModified(t *testing.T) {
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
 	ctx := context.Background()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_retry_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := testdynamo.New(t, "dynamo_base_core_retry")
 	wrapped := &conflictOnceStore{Store: d}
 	app := core.New(wrapped)
 	blobs := blobstore.NewMemory()
@@ -103,19 +90,8 @@ func (s *deleteSecondStore) DeleteRecordIfRev(ctx context.Context, collectionID,
 }
 
 func TestTruncateFileCleanupSurvivesPartialFailure(t *testing.T) {
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
 	ctx := context.Background()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_truncate_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := testdynamo.New(t, "dynamo_base_core_truncate")
 	wrapped := &deleteSecondStore{Store: d}
 	app := core.New(wrapped)
 	blobs := blobstore.NewMemory()

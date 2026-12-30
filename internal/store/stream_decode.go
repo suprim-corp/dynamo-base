@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	streamtypes "github.com/aws/aws-sdk-go-v2/service/dynamodbstreams/types"
@@ -42,6 +43,10 @@ func decodeStreamRecord(raw streamtypes.Record) (StreamRecord, bool, error) {
 		return StreamRecord{}, false, nil
 	}
 
+	var createdAt time.Time
+	if raw.Dynamodb.ApproximateCreationDateTime != nil {
+		createdAt = *raw.Dynamodb.ApproximateCreationDateTime
+	}
 	return StreamRecord{
 		EventID:        aws.ToString(raw.EventID),
 		EventName:      string(raw.EventName),
@@ -50,6 +55,7 @@ func decodeStreamRecord(raw streamtypes.Record) (StreamRecord, bool, error) {
 		RecordID:       parts[1],
 		NewRecord:      newRec,
 		OldRecord:      oldRec,
+		CreatedAt:      createdAt,
 	}, true, nil
 }
 

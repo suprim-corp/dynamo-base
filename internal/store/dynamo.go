@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -16,9 +17,10 @@ import (
 )
 
 const (
-	tableGSIName = "gsi1"
-	metaSK       = "meta"
-	recordSK     = "data"
+	tableGSIName       = "gsi1"
+	metaSK             = "meta"
+	recordSK           = "data"
+	defaultWaitTimeout = 5 * time.Minute
 )
 
 // DynamoConfig configures the DynamoDB store. Empty fields fall back to the
@@ -29,6 +31,48 @@ type DynamoConfig struct {
 	Endpoint        string
 	AccessKeyID     string
 	SecretAccessKey string
+	// WaitTimeout limits table creation and stream transition polling. Zero
+	// uses defaultWaitTimeout (5 minutes) so real AWS UpdateTable transitions
+	// have room to complete.
+	WaitTimeout time.Duration
+}
+
+// ConfigFromEnv builds a DynamoConfig from DYNAMO_BASE_* and AWS_* variables.
+// Explicit argument fields override the environment where set.
+func ConfigFromEnv(table string) (DynamoConfig, error) {
+	if table == "" {
+		table = os.Getenv("DYNAMO_BASE_TABLE")
+	}
+	if table == "" {
+		table = "dynamo_base"
+	}
+	region := os.Getenv("AWS_REGION")
+	if region == "" {
+		region = os.Getenv("AWS_DEFAULT_REGION")
+	}
+	if region == "" {
+		region = "us-east-1"
+	}
+	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
+	if endpoint == "" {
+		endpoint = os.Getenv("DYNAMO_ENDPOINT")
+	}
+	var wait time.Duration
+	if raw := os.Getenv("DYNAMO_BASE_WAIT_TIMEOUT_SECONDS"); raw != "" {
+		seconds, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seconds <= 0 {
+			return DynamoConfig{}, fmt.Errorf("invalid DYNAMO_BASE_WAIT_TIMEOUT_SECONDS %q: must be a positive integer", raw)
+		}
+		wait = time.Duration(seconds) * time.Second
+	}
+	return DynamoConfig{
+		Table:           table,
+		Region:          region,
+		Endpoint:        endpoint,
+		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+		WaitTimeout:     wait,
+	}, nil
 }
 
 // Dynamo is a Store backed by a single DynamoDB table.
@@ -49,6 +93,7 @@ type Dynamo struct {
 	table        string
 	client       *dynamodb.Client
 	streamClient *dynamodbstreams.Client
+	waitTimeout  time.Duration
 }
 
 // NewDynamo constructs the client and ensures the backing table exists.
@@ -91,11 +136,31 @@ func NewDynamo(ctx context.Context, cfg DynamoConfig) (*Dynamo, error) {
 		}
 	})
 
-	d := &Dynamo{table: cfg.Table, client: client, streamClient: streamClient}
+	waitTimeout := cfg.WaitTimeout
+	if waitTimeout <= 0 {
+		waitTimeout = defaultWaitTimeout
+	}
+	d := &Dynamo{table: cfg.Table, client: client, streamClient: streamClient, waitTimeout: waitTimeout}
 	if err := d.EnsureTable(ctx); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// TableName returns the backing DynamoDB table name.
+func (d *Dynamo) TableName() string { return d.table }
+
+// DeleteTable removes the backing table. It is intended for staging and test
+// cleanup; a missing table is treated as success.
+func (d *Dynamo) DeleteTable(ctx context.Context) error {
+	_, err := d.client.DeleteTable(ctx, &dynamodb.DeleteTableInput{
+		TableName: aws.String(d.table),
+	})
+	var notFound *types.ResourceNotFoundException
+	if err != nil && !errors.As(err, &notFound) {
+		return fmt.Errorf("delete table %q: %w", d.table, err)
+	}
+	return nil
 }
 
 // EnsureTable creates the backing table (on-demand, with gsi1) if missing.
@@ -150,7 +215,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		}
 	}
 
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(d.waitTimeout)
 	for {
 		out, derr := d.client.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: aws.String(d.table),

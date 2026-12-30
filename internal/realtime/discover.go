@@ -12,6 +12,7 @@ import (
 )
 
 func (c *Consumer) discover(ctx context.Context, initial bool) error {
+	fresh := initial && c.scopeFresh
 	var shards []store.StreamShard
 	deadline := time.Now().Add(initialShardTimeout)
 	for {
@@ -55,12 +56,14 @@ func (c *Consumer) discover(ctx context.Context, initial bool) error {
 				continue
 			}
 		}
-		checkpoint, err := c.d.GetStreamCheckpoint(ctx, c.instanceID, shard.ID)
+		checkpoint, checkpointUpdated, err := c.d.GetStreamCheckpointState(ctx, c.instanceID, shard.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		_, parentFollowed := c.followed[shard.ParentID]
-		iterator, checkpoint, skip, err := openShardIterator(ctx, shard, checkpoint, parentFollowed, c.d.StreamShardIterator)
+		iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
+			ctx, shard, checkpoint, parentFollowed, fresh, c.cutoffFor(checkpointUpdated), c.d.StreamShardIterator,
+		)
 		if err != nil {
 			return err
 		}
@@ -68,7 +71,12 @@ func (c *Consumer) discover(ctx context.Context, initial bool) error {
 			c.finished[shard.ID] = struct{}{}
 			continue
 		}
-		c.shards[shard.ID] = &shardCursor{iterator: iterator, checkpoint: checkpoint}
+		c.shards[shard.ID] = &shardCursor{
+			iterator:     iterator,
+			checkpoint:   checkpoint,
+			checkpointAt: checkpointUpdated,
+			minCreatedAt: minCreatedAt,
+		}
 		c.followed[shard.ID] = struct{}{}
 	}
 	c.lastDiscovery = time.Now()
@@ -82,28 +90,41 @@ type shardIteratorFunc func(ctx context.Context, shardID, sequence string, start
 // stale child starting sequence) makes GetShardIterator throw
 // TrimmedDataAccessException; fall back to TRIM_HORIZON for that shard so
 // discovery continues instead of aborting startup.
-func openShardIterator(ctx context.Context, shard store.StreamShard, checkpoint string, parentFollowed bool, get shardIteratorFunc) (string, string, bool, error) {
-	start, seq, skip := decideShardStart(shard, checkpoint, parentFollowed)
+func openShardIterator(
+	ctx context.Context,
+	shard store.StreamShard,
+	checkpoint string,
+	parentFollowed bool,
+	fresh bool,
+	trimCutoff time.Time,
+	get shardIteratorFunc,
+) (string, string, time.Time, bool, error) {
+	start, seq, skip := decideShardStart(shard, checkpoint, parentFollowed, fresh)
 	if skip {
-		return "", checkpoint, true, nil
+		return "", checkpoint, time.Time{}, true, nil
 	}
 	iterator, err := get(ctx, shard.ID, seq, start)
 	if err != nil && isTrimmedAccessError(err) && start != store.StreamStartTrimHorizon {
 		log.Printf("[realtime] trimmed sequence for shard %s; falling back to TRIM_HORIZON: %v", shard.ID, err)
+		start = store.StreamStartTrimHorizon
 		iterator, err = get(ctx, shard.ID, "", store.StreamStartTrimHorizon)
 		if err == nil {
 			checkpoint = ""
 		}
 	}
 	if err != nil {
-		return "", checkpoint, false, err
+		return "", checkpoint, time.Time{}, false, err
 	}
-	return iterator, checkpoint, false, nil
+	var minCreatedAt time.Time
+	if start == store.StreamStartTrimHorizon {
+		minCreatedAt = trimCutoff
+	}
+	return iterator, checkpoint, minCreatedAt, false, nil
 }
 
 // decideShardStart chooses how a shard should be opened. It returns skip=true
 // only for a historical closed shard this consumer never followed.
-func decideShardStart(shard store.StreamShard, checkpoint string, parentFollowed bool) (store.StreamStart, string, bool) {
+func decideShardStart(shard store.StreamShard, checkpoint string, parentFollowed, fresh bool) (store.StreamStart, string, bool) {
 	if checkpoint != "" {
 		return store.StreamStartAfterSequence, checkpoint, false
 	}
@@ -114,9 +135,18 @@ func decideShardStart(shard store.StreamShard, checkpoint string, parentFollowed
 		return store.StreamStartTrimHorizon, "", false
 	}
 	if shard.Closed() {
-		return "", "", true
+		if fresh {
+			return "", "", true
+		}
+		return store.StreamStartTrimHorizon, "", false
 	}
-	return store.StreamStartLatest, "", false
+	if fresh {
+		return store.StreamStartLatest, "", false
+	}
+	// Existing scope restarting: an unseen shard may contain records written
+	// while this instance was down, so start from the horizon and filter with
+	// the persisted scope start time in pollShard.
+	return store.StreamStartTrimHorizon, "", false
 }
 
 func sortShardsParentFirst(shards []store.StreamShard) {
@@ -186,6 +216,9 @@ func (c *Consumer) resetShard(ctx context.Context, id string, trimHorizon bool) 
 	}
 	st.iterator = iterator
 	if trimHorizon {
+		st.minCreatedAt = c.cutoffFor(st.checkpointAt)
 		st.checkpoint = ""
+	} else {
+		st.minCreatedAt = time.Time{}
 	}
 }

@@ -2,28 +2,15 @@ package core
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 func newCoreTestApp(t *testing.T) (*App, *store.Dynamo) {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping core integration test")
-	}
-	st, err := store.NewDynamo(context.Background(), store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatalf("NewDynamo: %v", err)
-	}
+	st := testdynamo.New(t, "dynamo_base_core_auth")
 	return New(st), st
 }
 

@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aws/smithy-go"
 	"github.com/suprim-corp/dynamo-base/internal/store"
@@ -28,36 +29,57 @@ func TestDecideShardStart(t *testing.T) {
 		shard          store.StreamShard
 		checkpoint     string
 		parentFollowed bool
+		fresh          bool
 		wantStart      store.StreamStart
 		wantSeq        string
 		wantSkip       bool
 	}{
 		{
-			name:      "open root without checkpoint starts latest",
+			name:      "fresh open root without checkpoint starts latest",
 			shard:     openRoot,
+			fresh:     true,
 			wantStart: store.StreamStartLatest,
+		},
+		{
+			name:      "resumed open root without checkpoint starts trim horizon",
+			shard:     openRoot,
+			wantStart: store.StreamStartTrimHorizon,
 		},
 		{
 			name:       "any shard with checkpoint resumes after sequence",
 			shard:      closedRoot,
 			checkpoint: "99",
+			fresh:      true,
 			wantStart:  store.StreamStartAfterSequence,
 			wantSeq:    "99",
 		},
 		{
-			name:     "closed historical root without checkpoint is skipped",
+			name:     "fresh closed historical root without checkpoint is skipped",
 			shard:    closedRoot,
+			fresh:    true,
 			wantSkip: true,
 		},
 		{
-			name:     "closed historical child of unfollowed parent is skipped",
+			name:     "fresh closed historical child of unfollowed parent is skipped",
 			shard:    closedChild,
+			fresh:    true,
 			wantSkip: true,
 		},
 		{
-			name:      "open child of unfollowed parent starts latest",
+			name:      "resumed closed root without checkpoint reads from trim horizon",
+			shard:     closedRoot,
+			wantStart: store.StreamStartTrimHorizon,
+		},
+		{
+			name:      "fresh open child of unfollowed parent starts latest",
 			shard:     openChild,
+			fresh:     true,
 			wantStart: store.StreamStartLatest,
+		},
+		{
+			name:      "resumed open child of unfollowed parent starts trim horizon",
+			shard:     openChild,
+			wantStart: store.StreamStartTrimHorizon,
 		},
 		{
 			name:           "child of followed parent starts at its starting sequence",
@@ -75,7 +97,7 @@ func TestDecideShardStart(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			start, seq, skip := decideShardStart(tt.shard, tt.checkpoint, tt.parentFollowed)
+			start, seq, skip := decideShardStart(tt.shard, tt.checkpoint, tt.parentFollowed, tt.fresh)
 			if skip != tt.wantSkip {
 				t.Fatalf("skip = %v, want %v", skip, tt.wantSkip)
 			}
@@ -142,7 +164,9 @@ func TestOpenShardIteratorFallsBackToTrimHorizonWhenSequenceTrimmed(t *testing.T
 				}
 				return "trim-horizon-iterator", nil
 			}
-			iterator, checkpoint, skip, err := openShardIterator(context.Background(), tt.shard, tt.checkpoint, tt.parentFollowed, get)
+			iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
+				context.Background(), tt.shard, tt.checkpoint, tt.parentFollowed, true, time.Time{}, get,
+			)
 			if err != nil {
 				t.Fatalf("openShardIterator error: %v", err)
 			}
@@ -154,6 +178,9 @@ func TestOpenShardIteratorFallsBackToTrimHorizonWhenSequenceTrimmed(t *testing.T
 			}
 			if checkpoint != tt.wantCheckpoint {
 				t.Fatalf("checkpoint = %q, want %q", checkpoint, tt.wantCheckpoint)
+			}
+			if !minCreatedAt.IsZero() {
+				t.Fatalf("minCreatedAt = %v, want zero for fresh open", minCreatedAt)
 			}
 			if len(calls) != 2 {
 				t.Fatalf("calls = %+v, want first attempt + fallback", calls)
@@ -172,9 +199,70 @@ func TestOpenShardIteratorDoesNotLoopOnTrimmedTrimHorizon(t *testing.T) {
 	get := func(context.Context, string, string, store.StreamStart) (string, error) {
 		return "", &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}
 	}
-	_, _, _, err := openShardIterator(context.Background(), store.StreamShard{ID: "shard-1"}, "", false, get)
+	_, _, _, _, err := openShardIterator(context.Background(), store.StreamShard{ID: "shard-1"}, "", false, true, time.Time{}, get)
 	if err == nil {
 		t.Fatal("expected error when TRIM_HORIZON itself is trimmed")
+	}
+}
+
+func TestOpenShardIteratorResumeAppliesScopeCutoff(t *testing.T) {
+	scopeStart := time.Unix(1700000000, 0)
+	var gotStart store.StreamStart
+	get := func(_ context.Context, _ string, _ string, start store.StreamStart) (string, error) {
+		gotStart = start
+		return "iterator", nil
+	}
+	iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
+		context.Background(),
+		store.StreamShard{ID: "root-open"},
+		"", false, false, scopeStart, get,
+	)
+	if err != nil || skip || iterator != "iterator" || checkpoint != "" {
+		t.Fatalf("openShardIterator = %q %q %v %v", iterator, checkpoint, skip, err)
+	}
+	if gotStart != store.StreamStartTrimHorizon {
+		t.Fatalf("start = %q, want TRIM_HORIZON", gotStart)
+	}
+	if !minCreatedAt.Equal(scopeStart) {
+		t.Fatalf("minCreatedAt = %v, want %v", minCreatedAt, scopeStart)
+	}
+}
+
+func TestOpenShardIteratorTrimmedFallbackAppliesCutoff(t *testing.T) {
+	trimmedErr := &smithy.GenericAPIError{Code: "TrimmedDataAccessException"}
+	cutoff := time.Unix(1700000000, 0)
+	get := func(_ context.Context, _ string, seq string, start store.StreamStart) (string, error) {
+		if start == store.StreamStartTrimHorizon {
+			return "trimmed-iterator", nil
+		}
+		return "", trimmedErr
+	}
+	iterator, checkpoint, minCreatedAt, skip, err := openShardIterator(
+		context.Background(),
+		store.StreamShard{ID: "shard-1"},
+		"old-checkpoint", false, false, cutoff, get,
+	)
+	if err != nil || skip || iterator != "trimmed-iterator" || checkpoint != "" {
+		t.Fatalf("openShardIterator = %q %q %v %v", iterator, checkpoint, skip, err)
+	}
+	if !minCreatedAt.Equal(cutoff) {
+		t.Fatalf("minCreatedAt = %v, want %v", minCreatedAt, cutoff)
+	}
+}
+
+func TestCutoffForUsesLatestCheckpointTime(t *testing.T) {
+	scopeStart := time.Unix(1700000000, 0)
+	olderCheckpoint := scopeStart.Add(-5 * time.Minute)
+	newerCheckpoint := scopeStart.Add(5 * time.Minute)
+	c := &Consumer{scopeStart: scopeStart, resumeSkew: time.Minute}
+	if got, want := c.cutoffFor(time.Time{}), scopeStart.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("scope cutoff = %v, want %v", got, want)
+	}
+	if got, want := c.cutoffFor(newerCheckpoint), newerCheckpoint.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("checkpoint cutoff = %v, want %v", got, want)
+	}
+	if got, want := c.cutoffFor(olderCheckpoint), scopeStart.Add(-time.Minute); !got.Equal(want) {
+		t.Fatalf("older checkpoint cutoff = %v, want scope cutoff %v", got, want)
 	}
 }
 

@@ -15,18 +15,29 @@ import (
 
 func newRawStore(t *testing.T) *Dynamo {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
+	if os.Getenv("DYNAMO_BASE_ENDPOINT") == "" && os.Getenv("DYNAMO_BASE_AWS_STAGING") != "1" {
+		t.Skip("set DYNAMO_BASE_ENDPOINT for DynamoDB Local or DYNAMO_BASE_AWS_STAGING=1 for AWS staging")
 	}
-	d, err := NewDynamo(context.Background(), DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_cleanup_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
+	cfg, cfgErr := ConfigFromEnv("")
+	if cfgErr != nil {
+		t.Fatalf("ConfigFromEnv: %v", cfgErr)
+	}
+	prefix := os.Getenv("DYNAMO_BASE_TEST_TABLE_PREFIX")
+	if prefix == "" {
+		prefix = "dynamo_base"
+	}
+	cfg.Table = fmt.Sprintf("%s_cleanup_%d", prefix, time.Now().UnixNano())
+	d, err := NewDynamo(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("NewDynamo: %v", err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := d.DeleteTable(ctx); err != nil {
+			t.Logf("cleanup table %s: %v", cfg.Table, err)
+		}
+	})
 	return d
 }
 

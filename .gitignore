@@ -35,3 +35,7 @@ go.work.sum
 
 # Node dependencies (tests/sdk)
 node_modules/
+
+# Staging run artifacts
+.staging/
+__pycache__/

@@ -2,14 +2,12 @@ package core_test
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/store"
+	"github.com/suprim-corp/dynamo-base/internal/testdynamo"
 )
 
 type cascadeHookStore struct {
@@ -72,19 +70,8 @@ type cascadeTestEnv struct {
 
 func newCascadeTestEnv(t *testing.T) *cascadeTestEnv {
 	t.Helper()
-	endpoint := os.Getenv("DYNAMO_BASE_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("DYNAMO_BASE_ENDPOINT not set; skipping DynamoDB integration test")
-	}
 	ctx := context.Background()
-	d, err := store.NewDynamo(ctx, store.DynamoConfig{
-		Table:    fmt.Sprintf("dynamo_base_core_cascade_conc_%d", time.Now().UnixNano()),
-		Region:   "us-east-1",
-		Endpoint: endpoint,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := testdynamo.New(t, "dynamo_base_core_cascade_conc")
 	hooked := &cascadeHookStore{Store: d, hooks: map[string]func(){}}
 	app := core.New(hooked)
 	authors, err := app.CreateCollection(ctx, map[string]any{
