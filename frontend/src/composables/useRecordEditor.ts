@@ -28,6 +28,8 @@ interface LoadOptions {
   silent?: boolean
 }
 
+type RecordLoadResult = 'applied' | 'stale' | 'failed'
+
 export function useRecordEditor() {
   const collection = ref<CollectionRecord | null>(null)
   const record = ref<RecordItem | null>(null)
@@ -60,18 +62,15 @@ export function useRecordEditor() {
     baseline.value = snapshot.value
     hasBaseline.value = true
   }
-
   function markClean(): void {
     finishBaseline()
   }
-
   function clearErrors(): void {
     loadError.value = ''
     saveError.value = ''
     fieldErrorsMap.value = {}
     savedMessage.value = ''
   }
-
   function setFieldValue(name: string, value: RecordFormValues[string]): void {
     values.value[name] = value
     if (fieldErrorsMap.value[name]) {
@@ -80,7 +79,6 @@ export function useRecordEditor() {
       fieldErrorsMap.value = next
     }
   }
-
   async function loadFileToken(
     loaded: CollectionRecord,
     rec: RecordItem | null,
@@ -106,22 +104,35 @@ export function useRecordEditor() {
       }
     }
   }
-
-  async function load(collectionKey: string, id: string, options: LoadOptions = {}): Promise<void> {
+  async function load(collectionKey: string, id: string, options: LoadOptions = {}): Promise<RecordLoadResult> {
     const seq = ++sequence
+    const startSnapshot = snapshot.value
+    const startBaseline = baseline.value
+    const startRecordId = recordId.value
+    const startCollectionId = collection.value?.id ?? ''
     currentKey = collectionKey
     if (!options.silent) {
       loading.value = true
       clearErrors()
+      hasBaseline.value = false
     }
-    hasBaseline.value = false
     try {
       const loaded = await getCollection(collectionKey)
       const expand = relationExpandFields(loaded.fields ?? [])
         .join(',')
       const rec = id !== '' ? await getRecord(loaded.id, id, { expand: expand || undefined }) : null
       if (seq !== sequence) {
-        return
+        return 'stale'
+      }
+      if (
+        options.silent &&
+        (saving.value ||
+          snapshot.value !== startSnapshot ||
+          baseline.value !== startBaseline ||
+          recordId.value !== startRecordId ||
+          (collection.value?.id ?? '') !== startCollectionId)
+      ) {
+        return 'stale'
       }
       collection.value = loaded
       record.value = rec
@@ -129,23 +140,24 @@ export function useRecordEditor() {
       values.value = recordToForm(loaded, rec)
       finishBaseline()
       await loadFileToken(loaded, rec, seq)
+      return 'applied'
     } catch (error) {
       if (seq !== sequence) {
-        return
+        return 'stale'
       }
       if (!options.silent) {
         collection.value = null
         record.value = null
         recordId.value = ''
+        loadError.value = recordErrorMessage(error, 'Failed to load record.')
       }
-      loadError.value = recordErrorMessage(error, 'Failed to load record.')
+      return 'failed'
     } finally {
       if (seq === sequence && !options.silent) {
         loading.value = false
       }
     }
   }
-
   async function submit(
     submission: RecordSubmission,
     creating: boolean,
@@ -174,7 +186,6 @@ export function useRecordEditor() {
     savedMessage.value = 'Changes saved.'
     return { id: updated.id, created: false }
   }
-
   async function save(): Promise<RecordSaveResult | null> {
     const active = collection.value
     if (!active || saving.value) {
@@ -188,6 +199,7 @@ export function useRecordEditor() {
       saveError.value = 'Please fix the validation errors below.'
       return null
     }
+    sequence += 1
     saving.value = true
     try {
       return await submit(built.submission, creating)
@@ -199,12 +211,12 @@ export function useRecordEditor() {
       saving.value = false
     }
   }
-
   async function remove(): Promise<boolean> {
     const active = collection.value
     if (!active || !recordId.value || deleting.value) {
       return false
     }
+    sequence += 1
     deleting.value = true
     saveError.value = ''
     try {
@@ -220,10 +232,9 @@ export function useRecordEditor() {
       deleting.value = false
     }
   }
-
-  function reloadCurrent(silent = true): Promise<void> {
+  function reloadCurrent(silent = true): Promise<RecordLoadResult> {
     if (currentKey === '' || recordId.value === '') {
-      return Promise.resolve()
+      return Promise.resolve('stale')
     }
     return load(currentKey, recordId.value, { silent })
   }

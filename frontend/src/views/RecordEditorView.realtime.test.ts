@@ -28,6 +28,29 @@ async function flushEditor(): Promise<void> {
   await flushPromises()
 }
 
+interface Deferred {
+  promise: Promise<void>
+  resolve: () => void
+}
+
+function deferred(): Deferred {
+  let resolve: () => void = () => undefined
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100; i += 1) {
+    if (check()) {
+      return
+    }
+    await Promise.resolve()
+  }
+  throw new Error('condition was not reached')
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
   FakeEventSource.instances = []
@@ -96,6 +119,97 @@ describe('RecordEditorView realtime', () => {
       'Remote title',
     )
     assert.doesNotMatch(wrapper.text(), /updated in another session/)
+  })
+
+  it('discards an in-flight silent reload when the user edits during the fetch', async () => {
+    installFakeEventSource()
+    const state = createEditorState({ record: { ...record } })
+    const { wrapper } = await mountRecordEditor(
+      '/collections/col_posts/records/rec1',
+      editorApi(state),
+    )
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'editor-client' })
+    await flushEditor()
+
+    const gate = deferred()
+    state.beforeGetRecord = () => gate.promise
+    state.record = { ...record, title: 'Remote title' }
+    source.emit('col_posts/rec1', { action: 'update', record: { id: 'rec1' } })
+    await until(() => state.recordGets === 2)
+    await fieldScope(wrapper, 'title').get('input').setValue('Typed during reload')
+    gate.resolve()
+    await flushEditor()
+
+    assert.equal(
+      (fieldScope(wrapper, 'title').get('input').element as HTMLInputElement).value,
+      'Typed during reload',
+    )
+    assert.match(
+      wrapper.text(),
+      /updated in another session\. Your unsaved edits were kept/,
+    )
+  })
+
+  it('does not let an in-flight silent reload overwrite a completed save', async () => {
+    installFakeEventSource()
+    const state = createEditorState({ record: { ...record } })
+    const { wrapper } = await mountRecordEditor(
+      '/collections/col_posts/records/rec1',
+      editorApi(state),
+    )
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'editor-client' })
+    await flushEditor()
+
+    const gate = deferred()
+    state.beforeGetRecord = () => gate.promise
+    state.record = { ...record, title: 'Remote stale' }
+    state.updatedRecord = { ...record, title: 'Saved response' }
+    source.emit('col_posts/rec1', { action: 'update', record: { id: 'rec1' } })
+    await until(() => state.recordGets === 2)
+    await fieldScope(wrapper, 'title').get('input').setValue('Local save')
+    await wrapper.get('form').trigger('submit')
+    await flushEditor()
+    assert.equal(
+      (fieldScope(wrapper, 'title').get('input').element as HTMLInputElement).value,
+      'Saved response',
+    )
+    gate.resolve()
+    await flushEditor()
+    assert.equal(
+      (fieldScope(wrapper, 'title').get('input').element as HTMLInputElement).value,
+      'Saved response',
+    )
+    assert.doesNotMatch(wrapper.text(), /updated in another session/)
+  })
+
+  it('keeps dirty tracking when a silent reload fails', async () => {
+    installFakeEventSource()
+    const state = createEditorState({ record: { ...record } })
+    const { wrapper, router } = await mountRecordEditor(
+      '/collections/col_posts/records/rec1',
+      editorApi(state),
+    )
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'editor-client' })
+    await flushEditor()
+    state.recordGetFailure = 'Network down'
+    source.emit('col_posts/rec1', { action: 'update', record: { id: 'rec1' } })
+    await flushEditor()
+    assert.match(wrapper.text(), /could not be reloaded automatically/)
+    assert.equal(
+      (fieldScope(wrapper, 'title').get('input').element as HTMLInputElement).value,
+      'Original title',
+    )
+
+    await fieldScope(wrapper, 'title').get('input').setValue('Edited after failure')
+    const confirm = vi.spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+    await router.push('/collections/col_posts/records')
+    await flushPromises()
+    assert.equal(confirm.mock.calls.length, 1)
+    assert.equal(router.currentRoute.value.name, 'record-edit')
   })
 
   it('disables saving after a remote delete while keeping current values visible', async () => {

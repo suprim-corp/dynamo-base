@@ -128,4 +128,42 @@ describe('RecordsView actions and realtime', () => {
     await flushPromises()
     assert.match(wrapper.text(), /First post/)
   })
+
+  it('keeps Previous reachable when deleting every record on a later page', async () => {
+    const items = Array.from({ length: 30 }, (_, index) => ({
+      id: `bulk-${index + 1}`,
+      title: `Row ${index + 1}`,
+      status: 'draft',
+      author: '',
+      photo: '',
+    }))
+    const state = createRecordsState({ items, failCursor: true })
+    const { wrapper } = await mountRecordsView(recordsApi(state))
+    const next = await buttonByText(wrapper, 'Next')
+    await next.trigger('click')
+    await flushPromises()
+    assert.equal(wrapper.findAll('tbody tr').length, 5)
+    assert.match(wrapper.text(), /Page 2 of 2/)
+
+    await wrapper.get('#select-all-records').setValue(true)
+    const bulk = await buttonByText(wrapper, 'Delete selected (5)')
+    await bulk.trigger('click')
+    const dialog = wrapper.get('[role="dialog"]')
+    const confirm = dialog
+      .findAll('button')
+      .find((button) => button.text() === 'Delete records')
+    assert.ok(confirm)
+    await confirm.trigger('click')
+    await flushPromises()
+
+    assert.equal(state.items.length, 25)
+    assert.match(wrapper.text(), /Deleted 5 record\(s\)\./)
+    assert.match(wrapper.text(), /This page is empty\. Use Previous/)
+    const previous = await buttonByText(wrapper, 'Previous')
+    assert.equal((previous.element as HTMLButtonElement).disabled, false)
+    await previous.trigger('click')
+    await flushPromises()
+    assert.equal(wrapper.findAll('tbody tr').length, 25)
+    assert.match(wrapper.text(), /Page 1 of 1/)
+  })
 })

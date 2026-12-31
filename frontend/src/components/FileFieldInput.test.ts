@@ -123,4 +123,20 @@ describe('FileFieldInput', () => {
       { existing: ['old.png'], removed: ['old.png'], files: [file] },
     ])
   })
+
+  it('drops the queued replacement when restoring an existing single file', async () => {
+    const file = new File(['x'], 'new.png', { type: 'image/png' })
+    const wrapper = mount(FileFieldInput, {
+      props: {
+        field: fileField({ maxSelect: 1 }),
+        modelValue: { existing: ['old.png'], removed: ['old.png'], files: [file] },
+        collectionId: 'col_posts',
+        recordId: 'rec1',
+      },
+    })
+    await wrapper.get('button[aria-label="Restore old.png"]').trigger('click')
+    assert.deepEqual(wrapper.emitted('update:modelValue')?.[0], [
+      { existing: ['old.png'], removed: [], files: [] },
+    ])
+  })
 })

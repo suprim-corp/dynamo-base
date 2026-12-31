@@ -59,19 +59,38 @@ export function useRecordEditorPage() {
       remoteNotice.value = 'This record was deleted in another session.'
       return
     }
-    if (isDirty.value) {
+    if (isDirty.value || saving.value) {
       remoteNotice.value =
         'This record was updated in another session. Your unsaved edits were kept.'
       return
     }
     remoteNotice.value = ''
-    await reloadCurrent(true)
+    const result = await reloadCurrent(true)
+    if (result === 'applied') {
+      return
+    }
+    if (result === 'failed') {
+      remoteNotice.value =
+        'This record was updated in another session and could not be reloaded automatically. Your edits were kept.'
+      return
+    }
+    if (isDirty.value) {
+      remoteNotice.value =
+        'This record was updated in another session. Your unsaved edits were kept.'
+    }
   }
 
   async function reloadFromServer(): Promise<void> {
-    remoteNotice.value = ''
     remoteDeleted.value = false
-    await reloadCurrent(true)
+    const result = await reloadCurrent(true)
+    if (result === 'applied') {
+      remoteNotice.value = ''
+      return
+    }
+    remoteNotice.value =
+      result === 'stale'
+        ? 'Your edits changed while reloading. Try again.'
+        : 'Could not reload the record. Try again.'
   }
 
   async function syncRoute(): Promise<void> {

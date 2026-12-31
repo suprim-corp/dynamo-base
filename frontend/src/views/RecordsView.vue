@@ -203,11 +203,12 @@ onMounted(() => {
       </div>
 
       <p v-if="loading" class="hint" aria-busy="true">Loading records…</p>
-      <p v-else-if="!loadError && records.length === 0" class="empty-state">
+      <p v-else-if="!loadError && records.length === 0 && !canPrev" class="empty-state">
         No records found. Create one or adjust the filters.
       </p>
-      <template v-else-if="records.length > 0">
+      <template v-else-if="records.length > 0 || canPrev">
         <RecordsTable
+          v-if="records.length > 0"
           :records="records"
           :fields="availableColumns"
           :selected-columns="selectedColumns"
@@ -217,6 +218,7 @@ onMounted(() => {
           @toggle-all="toggleAll"
           @remove="openDelete"
         />
+        <p v-else class="empty-state">This page is empty. Use Previous to return to earlier records.</p>
         <nav class="record-pagination" aria-label="Record pagination">
           <button type="button" class="btn-secondary" :disabled="!canPrev || loading" @click="prevPage">
             Previous

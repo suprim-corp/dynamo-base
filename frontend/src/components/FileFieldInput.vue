@@ -105,10 +105,12 @@ function removeExisting(name: string): void {
 }
 
 function restoreExisting(name: string): void {
-  emitState({
-    ...props.modelValue,
-    removed: props.modelValue.removed.filter((item) => item !== name),
-  })
+  const restored = props.modelValue.removed.filter((item) => item !== name)
+  if (!multi.value && props.modelValue.files.length > 0) {
+    emitState({ ...props.modelValue, removed: restored, files: [] })
+    return
+  }
+  emitState({ ...props.modelValue, removed: restored })
 }
 
 function removeNew(index: number): void {

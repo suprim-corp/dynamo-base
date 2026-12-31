@@ -46,6 +46,8 @@ const filterFields = computed(() =>
 const conditionField = ref('')
 const conditionOp = ref('=')
 const conditionValue = ref('')
+const conditionError = ref('')
+const decimalPattern = /^-?(?:\d+\.?\d*|\.\d+)$/
 const conditionFieldDef = computed(
   () => props.columns.find((field) => field.name === conditionField.value) ?? null,
 )
@@ -60,30 +62,53 @@ watch(
   { immediate: true },
 )
 
-function filterLiteral(field: CollectionField | null, raw: string): string {
+watch([conditionField, conditionOp, conditionValue], () => {
+  conditionError.value = ''
+})
+
+function filterLiteral(field: CollectionField | null, raw: string): string | null {
   const value = raw.trim()
   if (field?.type === 'bool') {
-    return value === 'true' ? 'true' : 'false'
+    return value === 'true' || value === 'false' ? value : null
   }
   if (field?.type === 'number') {
-    const number = Number(value)
-    if (Number.isFinite(number)) {
-      return String(number)
+    if (!decimalPattern.test(value)) {
+      return null
     }
+    const number = Number(value)
+    if (!Number.isFinite(number)) {
+      return null
+    }
+    const literal = String(number)
+    return /e/i.test(literal) ? null : literal
   }
   return `"${escapeFilterString(value)}"`
 }
 
 function addCondition(): void {
-  if (conditionField.value === '' || conditionValue.value.trim() === '') {
+  const field = conditionFieldDef.value
+  if (!field) {
+    conditionError.value = 'Choose a field.'
     return
   }
-  const literal = filterLiteral(conditionFieldDef.value, conditionValue.value)
-  const condition = `${conditionField.value} ${conditionOp.value} ${literal}`
+  if (conditionValue.value.trim() === '') {
+    conditionError.value = field.type === 'bool' ? 'Choose true or false.' : 'Enter a value.'
+    return
+  }
+  const literal = filterLiteral(field, conditionValue.value)
+  if (literal === null) {
+    conditionError.value =
+      field.type === 'bool'
+        ? 'Choose true or false.'
+        : 'Enter a decimal number without exponent notation.'
+    return
+  }
+  const condition = `${field.name} ${conditionOp.value} ${literal}`
   const current = props.filterInput.trim()
   const next = current === '' ? condition : `(${current}) && ${condition}`
   emit('update:filterInput', next)
   conditionValue.value = ''
+  conditionError.value = ''
 }
 
 function perPageValue(event: Event): number {
@@ -170,13 +195,26 @@ function perPageValue(event: Event): number {
           </label>
           <label class="filter-builder-field" for="filter-builder-value">
             Value
+            <select
+              v-if="conditionFieldDef?.type === 'bool'"
+              id="filter-builder-value"
+              v-model="conditionValue"
+            >
+              <option value="">Choose…</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
             <input
+              v-else
               id="filter-builder-value"
               v-model="conditionValue"
               type="text"
               autocomplete="off"
             />
           </label>
+          <p v-if="conditionError" class="field-error" role="alert">
+            {{ conditionError }}
+          </p>
           <div class="filter-builder-actions">
             <button type="button" class="btn-secondary" @click="addCondition">
               Add condition

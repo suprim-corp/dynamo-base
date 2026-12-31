@@ -64,6 +64,8 @@ export interface EditorApiState {
   lastPatchBody?: unknown
   patchError?: PatchError
   deleteFailure?: string
+  recordGetFailure?: string
+  beforeGetRecord?: () => Promise<void>
   fileToken?: string
   fileTokenRequests: number
   targetRequests: number
@@ -131,10 +133,20 @@ export function editorApi(state: EditorApiState, extra?: MockHandler): MockHandl
       const id = path.split('/').pop() ?? ''
       if (method === 'GET') {
         state.recordGets += 1
-        if (!state.record) {
-          return jsonResponse(404, { status: 404, message: 'Not found.', data: {} })
+        const respond = (): Response => {
+          if (state.recordGetFailure) {
+            return jsonResponse(500, { status: 500, message: state.recordGetFailure, data: {} })
+          }
+          if (!state.record) {
+            return jsonResponse(404, { status: 404, message: 'Not found.', data: {} })
+          }
+          return jsonResponse(200, { ...state.record, id })
         }
-        return jsonResponse(200, { ...state.record, id })
+        if (state.beforeGetRecord) {
+          return state.beforeGetRecord()
+            .then(respond)
+        }
+        return respond()
       }
       if (method === 'PATCH') {
         state.lastPatchBody = init?.body
