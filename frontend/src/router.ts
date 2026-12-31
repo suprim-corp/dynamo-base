@@ -5,6 +5,8 @@ import {
   type RouterHistory,
 } from 'vue-router'
 import { isSessionValid } from './lib/auth'
+import CollectionEditView from './views/CollectionEditView.vue'
+import CollectionsView from './views/CollectionsView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
 import NotFoundView from './views/NotFoundView.vue'
@@ -21,6 +23,24 @@ const routes: RouteRecordRaw[] = [
     name: 'home',
     component: HomeView,
     meta: { requiresAuth: true, title: 'Overview' },
+  },
+  {
+    path: '/collections',
+    name: 'collections',
+    component: CollectionsView,
+    meta: { requiresAuth: true, title: 'Collections' },
+  },
+  {
+    path: '/collections/new',
+    name: 'collection-new',
+    component: CollectionEditView,
+    meta: { requiresAuth: true, title: 'New collection' },
+  },
+  {
+    path: '/collections/:collection',
+    name: 'collection-edit',
+    component: CollectionEditView,
+    meta: { requiresAuth: true, title: 'Edit collection' },
   },
   {
     path: '/:pathMatch(.*)*',

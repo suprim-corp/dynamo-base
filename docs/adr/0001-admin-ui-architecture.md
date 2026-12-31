@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (issue #9, foundation slice).
+Accepted (issue #9, foundation and collection builder slices).
 
 ## Context
 
@@ -56,11 +56,22 @@ navigation.
 - **Redirects:** post-login navigation only accepts same-origin internal paths;
   protocol-relative, backslash, control-character and external URLs fall back
   to `/`.
+- **Collection builder:** `/collections` lists collections with client-side
+  search and type filtering; create/edit views use the shared field builder
+  and API-rules editor. Edits send the full schema (including unchanged system
+  fields) in `PATCH /api/collections/{id}`, while creates and duplicates send
+  only user fields so the server injects system fields. Duplicating strips
+  system fields and server field IDs, and sanitises names starting with `_`.
+  Rule editors expose PocketBase's `null` (superuser-only) versus string
+  expression (`""` = public) distinction. System collections are read-only for
+  name/type and cannot be deleted or truncated from the UI. Delete/truncate
+  require confirmation, server validation errors map to the originating
+  input/section, and dirty forms block route changes and `beforeunload`.
 - **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store and
-  MFA helpers, redirect sanitizer, router guards, login/MFA and overview views.
-  Go tests cover the embedded handler, SPA fallback, cache headers, ETag
-  handling, method restrictions, traversal rejection and coexistence with API
-  CSP headers.
+  MFA helpers, redirect sanitizer, router guards, login/MFA, overview and
+  collection list/editor/field-builder views. Go tests cover the embedded
+  handler, SPA fallback, cache headers, ETag handling, method restrictions,
+  traversal rejection and coexistence with API CSP headers.
 
 ## Alternatives considered
 

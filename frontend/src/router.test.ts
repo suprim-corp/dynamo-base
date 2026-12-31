@@ -42,4 +42,23 @@ describe('router guards', () => {
 
     assert.equal(router.currentRoute.value.name, 'login')
   })
+
+  it('requires auth for collection routes and resolves collection views', async () => {
+    const unauthenticated = createAppRouter(createMemoryHistory())
+    await unauthenticated.push('/collections/new')
+    assert.equal(unauthenticated.currentRoute.value.name, 'login')
+    assert.equal(unauthenticated.currentRoute.value.query.redirect, '/collections/new')
+
+    authState.token = 'token'
+    authState.expiresAt = Date.now() + 60_000
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/collections')
+    assert.equal(router.currentRoute.value.name, 'collections')
+    await router.push('/collections/new')
+    assert.equal(router.currentRoute.value.name, 'collection-new')
+    await router.push('/collections/pbc_posts')
+    assert.equal(router.currentRoute.value.name, 'collection-edit')
+    assert.equal(router.currentRoute.value.params.collection, 'pbc_posts')
+    assert.equal(document.title, 'Edit collection - DynamoBase Admin')
+  })
 })

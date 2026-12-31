@@ -4,6 +4,8 @@ import { configureApi } from './lib/api'
 import { authState, clearSession, logout, restoreSession, scheduleExpiry } from './lib/auth'
 import { createAppRouter } from './router'
 import './styles.css'
+import './styles/admin-base.css'
+import './styles/admin-forms.css'
 
 const router = createAppRouter()
 
