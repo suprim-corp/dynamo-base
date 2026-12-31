@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/suprim-corp/dynamo-base/internal/adminui"
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
@@ -30,6 +31,9 @@ Usage:
   dynamo-base serve [--http 127.0.0.1:8090]
   dynamo-base superuser upsert <email> <password>
   dynamo-base reindex <collection>
+
+Admin UI:
+  http://127.0.0.1:8090/_/ (served by the serve command)
 
 Environment:
   DYNAMO_BASE_TABLE     DynamoDB table name (default "dynamo_base")
@@ -236,6 +240,7 @@ func runServe(args []string) error {
 	}()
 
 	log.Printf("dynamo-base serving on http://%s", *httpAddr)
+	log.Printf("admin UI available at http://%s%s", *httpAddr, adminui.BasePath)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

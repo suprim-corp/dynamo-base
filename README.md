@@ -4,9 +4,9 @@ A PocketBase-compatible backend API that stores its data in Amazon DynamoDB.
 
 It is a single Go binary exposing the PocketBase REST contract subset for
 collections, records, API rules, password auth, superusers, S3 file uploads
-and realtime SSE. It uses PocketBase's `fexpr` filter grammar, JWT
-claims/signing-key layout, bcrypt passwords, 15-character IDs, datetime format
-and search response envelope.
+and realtime SSE, plus an embedded admin UI served at `/_/`. It uses
+PocketBase's `fexpr` filter grammar, JWT claims/signing-key layout, bcrypt
+passwords, 15-character IDs, datetime format and search response envelope.
 
 ## Why not a PocketBase fork
 
@@ -339,6 +339,55 @@ Base and auth collections are supported; view collections are rejected.
 Unsupported `fexpr` features return a clear 400 error: functions such as
 `geoDistance`/`strftime`, back-relation paths and relation join paths deeper
 than one hop.
+
+## Admin UI
+
+The service embeds a Vue 3 single-page admin app served under `/_/` (`/` and
+`/_` redirect to `/_/`). Unauthenticated app routes redirect to `/_/login`.
+Sign-in uses `POST /api/collections/_superusers/auth-with-password`. If the
+superuser collection has MFA enabled and the server returns an `mfaId`, the
+login view switches to a second step supporting TOTP (`/auth-with-totp`) and
+emailed OTP (`/request-otp` then `/auth-with-otp`, with resend) based on
+`/auth-methods`.
+The session is restored and rotated with `auth-refresh` on reload; auth
+rejections clear it, transient refresh failures keep the stored token for a
+later retry, and expiry follows the JWT `exp`. Any API `401` or `403` clears
+the session and returns the browser to login. The session is stored in
+`localStorage` under `dynamobase_admin_auth`.
+
+The current slice ships superuser sign-in (including MFA second factors),
+session persistence/expiry, logout, guarded routing and an overview dashboard
+fed by `/api/health`, `/api/settings` and `/api/collections`. Collection and
+record management and operational screens are follow-up slices of issue #9.
+
+Serving behavior:
+
+- `/_/` and client-side routes such as `/_/collections` return `index.html`
+  with `Cache-Control: no-cache` and an `ETag`.
+- Hashed files under `/_/assets/` use
+  `Cache-Control: public, max-age=31536000, immutable`; missing assets, the
+  bare `/assets` path and paths with a file extension (including a trailing
+  slash) return `404` rather than the SPA shell.
+- The admin handler replaces the API CSP with a same-origin policy
+  (`script-src 'self'`, `style-src 'self'`, `connect-src 'self'`), keeping
+  inline scripts and third-party origins blocked; `/api/*` retains
+  `default-src 'none'`.
+
+Vite sources live in `frontend/`, and the production build is committed under
+`internal/adminui/dist/` and embedded with `go:embed`, so `go build` produces a
+self-contained binary. Rebuild after changing frontend sources:
+
+```bash
+cd frontend
+bun install
+bun run build   # typechecks, builds and refreshes internal/adminui/dist
+```
+
+For frontend development, `bun run dev` serves the app at
+`http://localhost:5173/_/` and proxies `/api` to `http://127.0.0.1:8090`.
+Component and unit tests run with `cd frontend && bun run test`. The
+architecture decision is recorded in
+[`docs/adr/0001-admin-ui-architecture.md`](docs/adr/0001-admin-ui-architecture.md).
 
 ## Files and S3
 
@@ -710,8 +759,11 @@ These are deliberate for the first version and are the places to optimize next:
   Backups expose metadata only; restore and export remain AWS-side operations.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
-  JS/Go hooks, cron, view collections, serving the PocketBase admin UI, and a
-  Lambda adapter.
+  JS/Go hooks, cron, view collections, and a Lambda adapter. The embedded admin
+  UI is a custom Vue app under `/_/`, not PocketBase's prebuilt admin bundle;
+  this slice covers sign-in/session and the overview dashboard, while
+  collection/record builders and operational screens are still in progress
+  under issue #9.
 - **OAuth2 limitations:** `userInfoURL` is required (id_token-only OIDC/JWKS
   validation is not implemented), avatar URLs mapped to file fields are not
   downloaded, and provider client secrets must resolve from environment
@@ -784,6 +836,7 @@ export DYNAMO_BASE_TABLE=dynamo_base
 
 go run . superuser upsert admin@example.com super-secret-1
 go run . serve --http 127.0.0.1:8090
+# admin UI: http://127.0.0.1:8090/_/
 ```
 
 ```bash
@@ -811,6 +864,12 @@ endpoint override is needed. The table is created on first start.
 ```bash
 # unit tests (filter engine) run anywhere
 go test ./internal/filter
+
+# admin UI handler tests
+go test ./internal/adminui
+
+# frontend unit/component tests and production build
+cd frontend && bun install && bun run test && bun run build
 
 # integration tests need DynamoDB Local
 docker run -d --rm --name dynamodb-local -p 8001:8000 amazon/dynamodb-local:latest

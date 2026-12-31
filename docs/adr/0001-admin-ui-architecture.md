@@ -1,0 +1,84 @@
+# ADR 0001: Embedded Vue admin UI
+
+## Status
+
+Accepted (issue #9, foundation slice).
+
+## Context
+
+DynamoBase needs a production-grade browser admin without distorting the
+PocketBase-compatible REST API. The binary is deployed as a single Go process,
+so the admin must ship with it rather than depend on a separate frontend
+service. The UI must work under the existing strict HTTP security headers and
+must not expose secrets or introduce an open redirect through post-login
+navigation.
+
+## Decision
+
+- **Framework:** Vue 3 with TypeScript, built by Vite. Components use the
+  Composition API and `vue-router` in history mode with `base: "/_/"`.
+- **Packaging:** the production bundle is written to `internal/adminui/dist/`
+  and embedded using `go:embed all:dist`. The built files are committed so a
+  clean checkout builds a self-contained binary with `go build`.
+- **Routing:** the Go server registers `GET /_/` for the SPA handler and
+  redirects `/` (`302`) and `/_` (`301`) to `/_/`. Unknown paths under `/_/`
+  without a file extension fall back to `index.html`; missing assets and paths
+  with extensions return 404. `/_/` is not PocketBase's admin bundle.
+- **Caching:** `index.html` is served with `Cache-Control: no-cache` plus an
+  `ETag`; hashed files under `assets/` use
+  `Cache-Control: public, max-age=31536000, immutable`. `http.ServeContent`
+  provides conditional requests and range support.
+- **Security headers:** the admin handler replaces the API CSP for its own
+  responses with `default-src 'none'; script-src 'self'; style-src 'self';
+  img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
+  manifest-src 'self'; base-uri 'none'; form-action 'self';
+  frame-ancestors 'none'`. The production build contains no inline scripts or
+  styles, and `/api/*` keeps the stricter `default-src 'none'` policy.
+- **Sessions:** sign-in posts to
+  `/api/collections/_superusers/auth-with-password`. The JWT and superuser
+  record are stored in `localStorage` under `dynamobase_admin_auth`; expiry is
+  read from the JWT `exp` claim, a timer signs out at expiry, and reload
+  validates/rotates the session through
+  `/api/collections/_superusers/auth-refresh`. Stored tokens that look locally
+  expired are still offered for refresh (the backend accepts refreshable expired
+  tokens to tolerate client clock skew); auth rejections (`400`, `401`, `403`,
+  `404`) clear the session, while transient refresh failures keep the stored
+  token for a later retry. The restore path only writes a successful or
+  locally-valid session into reactive state after refresh settles, so an
+  expired-stored-token retry is not cancelled by the expiry timer. Any API
+  `401` or `403` clears the session and redirects to login. Logout is
+  client-side because superuser tokens are stateless JWT credentials.
+- **MFA:** when password auth returns `401 {"mfaId": ...}`, the login view
+  switches to a second-factor step driven by `/auth-methods`. It supports TOTP
+  (`/auth-with-totp`) and emailed OTP (`/request-otp` then `/auth-with-otp`,
+  with resend), shows only the methods the server reports as enabled, and
+  returns to password sign-in when the challenge is cancelled or expires.
+- **Redirects:** post-login navigation only accepts same-origin internal paths;
+  protocol-relative, backslash, control-character and external URLs fall back
+  to `/`.
+- **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store and
+  MFA helpers, redirect sanitizer, router guards, login/MFA and overview views.
+  Go tests cover the embedded handler, SPA fallback, cache headers, ETag
+  handling, method restrictions, traversal rejection and coexistence with API
+  CSP headers.
+
+## Alternatives considered
+
+| Option                                   | Tradeoff                                                                                                         |
+|------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| Svelte 5 + Vite                          | Smaller runtime, but the team chose Vue; either works with the same embedding model.                             |
+| React + Vite                             | Larger runtime and more dependencies for the same admin surface.                                                 |
+| Separate frontend on a CDN               | Independent releases, but adds CORS/CSP and deployment infrastructure and breaks the single-binary deployment.   |
+| Reuse PocketBase's prebuilt admin bundle | Bundled UI expects PocketBase-only endpoints and internal APIs; incompatible with DynamoBase's DynamoDB backend. |
+
+## Consequences
+
+- `go build` and `go test` work without Node/Bun installed because `dist/` is
+  committed; rebuilding the UI requires Bun (or npm) and `frontend/` sources.
+- The repository carries generated assets (currently about 120 KB) that must be
+  refreshed when `frontend/` changes.
+- Storing the bearer token in `localStorage` is consistent with PocketBase's
+  admin, but means XSS would expose the token; the strict CSP and escaped
+  Vue interpolation are the primary mitigations.
+- Admin screens must not be added as placeholders: later slices add collection
+  management, record browsing/editing and operational views against real APIs.
