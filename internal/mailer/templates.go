@@ -18,6 +18,7 @@ const (
 	KindVerification  Kind = "verification"
 	KindPasswordReset Kind = "password_reset"
 	KindEmailChange   Kind = "email_change"
+	KindOTP           Kind = "otp"
 )
 
 // AppInfo is the application context exposed to templates.
@@ -43,6 +44,8 @@ type TemplateData struct {
 	Token      string
 	ActionURL  string
 	ExpiresAt  string
+	OTP        string
+	OTPID      string
 }
 
 // Templates holds parsed subject and body templates for all auth email kinds.
@@ -58,7 +61,7 @@ type renderedTemplate struct {
 //go:embed templates/*.txt
 var templateFiles embed.FS
 
-var templateKinds = []Kind{KindVerification, KindPasswordReset, KindEmailChange}
+var templateKinds = []Kind{KindVerification, KindPasswordReset, KindEmailChange, KindOTP}
 
 // DefaultTemplates returns the embedded templates.
 func DefaultTemplates() *Templates {

@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/suprim-corp/dynamo-base/internal/filter"
 )
 
 func passwordAuthEnabled(col map[string]any) bool {
@@ -54,13 +52,26 @@ func matchesIdentity(rec map[string]any, fields []string, identity string) bool 
 }
 
 // AuthWithPassword verifies credentials and returns a token and the presented
-// auth record.
+// auth record. Collections with MFA enabled return *MFARequiredError.
 func (a *App) AuthWithPassword(ctx context.Context, col map[string]any, identity, password string) (string, map[string]any, error) {
+	return a.AuthWithPasswordWithMFA(ctx, col, identity, password, "")
+}
+
+// AuthWithPasswordWithMFA is AuthWithPassword with an optional second-factor
+// MFA challenge id. A different second method must complete the challenge.
+func (a *App) AuthWithPasswordWithMFA(ctx context.Context, col map[string]any, identity, password, mfaID string, clientIP ...string) (string, map[string]any, error) {
 	if !collectionIsAuth(col) {
 		return "", nil, ErrNotFound
 	}
 	if !passwordAuthEnabled(col) {
 		return "", nil, ErrAuth
+	}
+	ip := "unknown"
+	if len(clientIP) > 0 && clientIP[0] != "" {
+		ip = clientIP[0]
+	}
+	if err := a.checkAuthRate("auth-with-password", ip); err != nil {
+		return "", nil, err
 	}
 
 	records, err := a.st.ListRecords(ctx, collectionID(col))
@@ -86,28 +97,12 @@ func (a *App) AuthWithPassword(ctx context.Context, col map[string]any, identity
 			// comparable work to reduce user enumeration timing
 			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
 		}
+		if mfaID != "" {
+			a.registerMFAFailure(ctx, col, mfaID)
+		}
 		return "", nil, ErrAuth
 	}
-
-	rule := collectionRule(col, "authRule")
-	if rule == nil {
-		return "", nil, &ForbiddenError{Message: "Only superusers can authenticate to this collection."}
-	}
-	if *rule != "" {
-		ok, err := filter.Match(*rule, &filter.Context{Record: found})
-		if err != nil {
-			return "", nil, err
-		}
-		if !ok {
-			return "", nil, &ForbiddenError{Message: "The request doesn't satisfy the collection requirements to authenticate."}
-		}
-	}
-
-	token, err := a.issueToken(col, found)
-	if err != nil {
-		return "", nil, err
-	}
-	return token, presentRecord(col, found, nil, true), nil
+	return a.completeAuth(ctx, col, found, authMethodPassword, mfaID)
 }
 
 // AuthRefresh issues a new token for a valid (possibly expired) refreshable

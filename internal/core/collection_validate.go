@@ -33,6 +33,7 @@ func applyAuthDefaults(col map[string]any) {
 		pa["identityFields"] = []any{"email"}
 	}
 	col["passwordAuth"] = pa
+	applyAuthExtraDefaults(col)
 }
 
 func indexableFieldType(ftype string) bool {
@@ -163,6 +164,7 @@ func validateCollection(col map[string]any) error {
 	if indexedCount > maxIndexedFields {
 		verr.add("fields", fmt.Sprintf("Too many indexed fields (max %d).", maxIndexedFields))
 	}
+	validateAuthExtraOptions(col, verr)
 
 	if !verr.empty() {
 		return verr

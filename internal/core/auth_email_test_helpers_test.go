@@ -29,6 +29,7 @@ func newEmailTestEnv(t *testing.T, policy AuthPolicy) *emailTestEnv {
 	}
 	env.app = New(env.st)
 	env.app.SetMailer(env.mail)
+	env.app.SetOTPPepper([]byte("0123456789abcdef0123456789abcdef"))
 	env.app.SetAppInfo("MailTest", "https://mailtest.example")
 	if policy.TokenTTL == 0 {
 		policy.TokenTTL = time.Hour

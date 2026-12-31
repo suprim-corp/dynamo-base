@@ -117,6 +117,9 @@ func (a *App) applyConfirmedAuthChange(ctx context.Context, col map[string]any, 
 		err = a.st.PutRecordIfRev(ctx, cid, existing, rec, recordIndexState(workingCol), rev)
 		if err == nil {
 			if collectionIsAuth(workingCol) {
+				if strVal(existing, "tokenKey") != strVal(rec, "tokenKey") {
+					a.revokeEphemeralAuthTokens(ctx, workingCol, existingID)
+				}
 				a.realtime.syncAuthRecord(workingCol, "update", rec)
 			}
 			return rec, nil

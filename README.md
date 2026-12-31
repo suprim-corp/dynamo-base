@@ -303,7 +303,8 @@ The HTTP server applies a small middleware chain to every request:
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
 | GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields`/`cursor` |
 | GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
-| POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}`                                     |
+| GET              | `/api/collections/{collection}/auth-methods`       | enabled password/OTP/MFA/TOTP methods and durations           |
+| POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}` or `401 {mfaId}`                     |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
 | POST             | `/api/collections/{collection}/request-verification` | send verification email; always 204 for unknown emails     |
 | POST             | `/api/collections/{collection}/confirm-verification` | consume a verification token and set `verified`             |
@@ -311,6 +312,12 @@ The HTTP server applies a small middleware chain to every request:
 | POST             | `/api/collections/{collection}/confirm-password-reset` | consume a reset token and replace the password             |
 | POST             | `/api/collections/{collection}/request-email-change` | authenticated record requests confirmation for a new email  |
 | POST             | `/api/collections/{collection}/confirm-email-change` | consume an email-change token with the current password    |
+| POST             | `/api/collections/{collection}/request-otp`        | send an OTP email; unknown emails get a dummy `otpId`         |
+| POST             | `/api/collections/{collection}/auth-with-otp`      | returns `{token, record}` or `401 {mfaId}`; `password` is code |
+| POST             | `/api/collections/{collection}/auth-with-totp`     | complete an MFA challenge with `{mfaId, code}`                 |
+| POST             | `/api/collections/{collection}/totp-enroll`        | authenticated record starts TOTP enrollment; returns secret/URI |
+| POST             | `/api/collections/{collection}/totp-confirm`       | confirm enrollment with `{code}`, rotating `tokenKey`          |
+| POST             | `/api/collections/{collection}/totp-disable`       | disable TOTP with current `password`, rotating `tokenKey`      |
 | POST             | `/api/collections/_superusers/auth-with-password`  | superuser login                                               |
 | GET              | `/api/realtime`                                    | SSE connection; emits `PB_CONNECT` and subscribed events      |
 | POST             | `/api/realtime`                                    | update subscriptions for a connected realtime client          |
@@ -428,14 +435,75 @@ Mail drivers:
 Templates are rendered with `text/template` using safe context: `.App.Name`,
 `.App.URL`, `.Collection.ID`, `.Collection.Name`, `.Collection.Type`,
 `.Record` (presented auth record without secrets), `.Email`, `.NewEmail`,
-`.Token`, `.ActionURL` and `.ExpiresAt`. Default templates are embedded under
-`internal/mailer/templates/`; `DYNAMO_BASE_MAIL_TEMPLATE_DIR` can override any
-of `verification.subject.txt`, `verification.text.txt`,
+`.Token`, `.ActionURL`, `.ExpiresAt`, `.OTP` and `.OTPID`. Default templates
+are embedded under `internal/mailer/templates/`;
+`DYNAMO_BASE_MAIL_TEMPLATE_DIR` can override any of
+`verification.subject.txt`, `verification.text.txt`,
 `password_reset.subject.txt`, `password_reset.text.txt`,
-`email_change.subject.txt` and `email_change.text.txt`.
+`email_change.subject.txt`, `email_change.text.txt`, `otp.subject.txt` and
+`otp.text.txt`.
 `DYNAMO_BASE_APP_NAME` and `DYNAMO_BASE_APP_URL` control the app context and
 default action links (`/verify-email`, `/reset-password`,
 `/confirm-email-change` with `?token=`).
+
+## OTP, MFA and TOTP
+
+Auth collections have two auth options with defaults:
+
+- `otp`: `{ enabled: false, duration: 180, length: 8 }`; `duration` is seconds
+  (10-86400), `length` is digits (4-10).
+- `mfa`: `{ enabled: false, duration: 600, rule: "" }`; `duration` is seconds
+  (10-86400) and `rule` is an optional record filter. Enabling MFA requires at
+  least two auth methods: password auth and OTP both enabled. TOTP is an
+  alternative second factor for records that enroll it.
+
+OTP sign-in:
+
+1. `request-otp` with `{email}` returns `{otpId}`. A numeric code is emailed via
+   the configured mailer (default template `otp.subject.txt`/`otp.text.txt`
+   with `.OTP` and `.OTPID`). OTP requires `DYNAMO_BASE_AUTH_PEPPER` (32-byte
+   base64/hex key) and returns `503` when it is missing. Unknown emails get a
+   dummy `otpId` and no mail; mail delivery failure also returns `200` with a
+   dummy `otpId` and removes the token. The per-record cooldown returns the
+   existing `otpId` while the cooldown is active.
+2. `auth-with-otp` with `{otpId, password}` where `password` is the code. Codes
+   are stored as keyed HMAC-SHA256 hashes using the pepper, expire after
+   `otp.duration`, are consumed atomically, and allow at most
+   `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS` failures (default 5) before the
+   challenge is deleted. A successful email OTP matching the record email marks
+   `verified=true`. Failed second-factor OTP attempts also count against the
+   `mfaId` challenge; an invalid/expired challenge is checked before consuming
+   the OTP.
+3. When MFA is required, the first factor (`auth-with-password` or
+   `auth-with-otp`) returns `401 {"mfaId":"..."}`. Complete the challenge with
+   a different method by sending `mfaId` in the body or query:
+   - `auth-with-otp` with `{otpId, password, mfaId}`
+   - `auth-with-password` with `{identity, password, mfaId}`
+   - `auth-with-totp` with `{mfaId, code}`
+
+   Same-method confirmation returns `400 "A different authentication method is
+   required."`, expired/reused challenges return `400 "Invalid or expired MFA
+   session."`, and challenges are single-use with `mfa.duration` expiry. A new
+   first-factor challenge replaces the previous challenge for that record.
+
+TOTP:
+
+- TOTP enrollment is authenticated-record only and requires the current
+  `password` for enroll and disable.
+- `totp-enroll` returns `{secret, otpauthUrl}` once. The pending secret is
+  stored encrypted for 10 minutes; `totp-confirm` with `{code}` verifies a
+  6-digit SHA-1 TOTP code in a +/-1 step (30s) window, stores the encrypted
+  secret, deletes the pending item and rotates `tokenKey` (revoking existing
+  sessions). `totp-disable` removes the secret and rotates `tokenKey` again.
+- Secrets are encrypted at rest with AES-256-GCM using the 32-byte key in
+  `DYNAMO_BASE_TOTP_KEY` (base64 or hex). Enrollment and MFA verification return
+  `503` when the key is not configured. The secret is never stored in the
+  record or returned after enrollment.
+- TOTP codes are compared in constant time; the successful time step is stored
+  as `lastUsedStep` so a code cannot be replayed, including across concurrent
+  challenges. Each challenge permits at most `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`
+  failures. TOTP enable/disable rotates `tokenKey` and writes a realtime auth
+  sync event.
 
 ## Known limitations and next steps
 
@@ -494,14 +562,17 @@ These are deliberate for the first version and are the places to optimize next:
   cleanup runs as best-effort after database writes; a crash between an S3
   upload and the DynamoDB write can leave unreferenced objects that need an
   external prefix sweep.
-- **Account tokens are single-item per record/flow.** Requesting a new token
-  replaces the previous one; unconsumed expired token items remain until
-  overwritten or the record/collection is deleted. Rate limits and cooldowns
-  are process-local (plus persisted `lastSentAt` cooldown on the token item), so
-  multiple API instances do not share request counters.
+- **Account, OTP, MFA and TOTP tokens are single-item per record/flow.**
+  Requesting a new token replaces the previous one; unconsumed expired items
+  remain until overwritten or the record/collection is deleted. Rate limits and
+  cooldowns are process-local (plus persisted `lastSentAt` cooldown on the
+  token item), so multiple API instances do not share request counters. A TOTP
+  enrollment replaces any previous pending enrollment. TOTP is an additional
+  second factor; the collection MFA option still requires password + OTP as the
+  two built-in methods.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
-  OAuth2/OTP/MFA flows, JS/Go hooks, settings, logs, backups,
+  OAuth2 flows, JS/Go hooks, settings, logs, backups,
   cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
 
 ## Configuration
@@ -539,6 +610,9 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS`          | `259200`      | account token lifetime in seconds (3 days)                                                              |
 | `DYNAMO_BASE_AUTH_COOLDOWN_SECONDS`           | `60`          | resend cooldown per email/record and flow                                                               |
 | `DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE`      | `20`          | auth email request attempts per IP per minute                                                           |
+| `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`     | `5`           | maximum failures per OTP, MFA or TOTP challenge                                                          |
+| `DYNAMO_BASE_AUTH_PEPPER`                     | empty         | base64 or hex 32-byte key HMAC-ing OTP codes at rest; empty disables OTP with `503`                      |
+| `DYNAMO_BASE_TOTP_KEY`                        | empty         | base64 or hex 32-byte key encrypting TOTP secrets at rest; empty disables TOTP with `503`                |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
 Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
@@ -620,7 +694,8 @@ sign-up, login, refresh, `emailVisibility`, token-based owner access, declared
 indexes, index reconciliation on updates/deletes, cursor pagination and
 realtime subscriptions, relation validation, expand, join filters, set
 modifiers and cascade deletes, plus multipart file uploads, `pb.files.getURL`,
-protected file tokens, file replacement/append/subtract and deletion cleanup.
+protected file tokens, file replacement/append/subtract and deletion cleanup,
+account email flows, OTP sign-in, MFA with OTP and TOTP enrollment/MFA.
 Middleware tests cover CORS allowlist and preflight, security headers, body
 limits, auth-header requests and SSE CORS.
 `TestPocketBaseSDK` needs the SDK

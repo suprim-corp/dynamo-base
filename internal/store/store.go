@@ -111,6 +111,7 @@ type Store interface {
 
 	PutAuthToken(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
 	PutAuthTokenIfAbsent(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
+	PutAuthTokenIfEtag(ctx context.Context, collectionID, recordID, tokenType, expectedEtag string, token map[string]any) error
 	GetAuthToken(ctx context.Context, collectionID, recordID, tokenType string) (map[string]any, error)
 	ConsumeAuthToken(ctx context.Context, collectionID, recordID, tokenType, tokenHash string) (map[string]any, error)
 	DeleteAuthToken(ctx context.Context, collectionID, recordID, tokenType string) error

@@ -165,7 +165,7 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 				return nil, &ValidationError{Fields: map[string]string{"type": "Collection type cannot be changed."}}
 			}
 			continue
-		case "authToken", "passwordAuth":
+		case "authToken", "passwordAuth", "otp", "mfa":
 			oldNested, _ := existing[k].(map[string]any)
 			newNested, _ := v.(map[string]any)
 			nested := cloneMap(oldNested)

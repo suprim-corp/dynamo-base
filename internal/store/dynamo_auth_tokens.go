@@ -64,6 +64,40 @@ func (d *Dynamo) PutAuthTokenIfAbsent(ctx context.Context, collectionID, recordI
 	return nil
 }
 
+// PutAuthTokenIfEtag replaces a token item only when its data.etag matches
+// expectedEtag. It returns ErrConflict when the item is missing or changed.
+func (d *Dynamo) PutAuthTokenIfEtag(ctx context.Context, collectionID, recordID, tokenType, expectedEtag string, token map[string]any) error {
+	if expectedEtag == "" {
+		return ErrConflict
+	}
+	data, err := toAttr(token)
+	if err != nil {
+		return err
+	}
+	item := d.authTokenKey(collectionID, recordID, tokenType)
+	item["data"] = data
+	_, err = d.client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(d.table),
+		Item:                item,
+		ConditionExpression: aws.String("attribute_exists(pk) AND #data.#etag = :etag"),
+		ExpressionAttributeNames: map[string]string{
+			"#data": "data",
+			"#etag": "etag",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":etag": sAttr(expectedEtag),
+		},
+	})
+	if err != nil {
+		var condFailed *types.ConditionalCheckFailedException
+		if errors.As(err, &condFailed) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
+}
+
 // GetAuthToken returns the active token item or ErrNotFound.
 func (d *Dynamo) GetAuthToken(ctx context.Context, collectionID, recordID, tokenType string) (map[string]any, error) {
 	out, err := d.client.GetItem(ctx, &dynamodb.GetItemInput{

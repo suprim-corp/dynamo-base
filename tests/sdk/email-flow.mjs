@@ -2,7 +2,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { assert, client, isClientError, step } from "./harness.mjs"
 
-async function listMails(dir) {
+export async function listMails(dir) {
   const names = (await fs.readdir(dir))
     .filter((name) => name.endsWith(".json"))
     .sort()
@@ -14,8 +14,9 @@ async function listMails(dir) {
   )
 }
 
-async function mailSince(dir, before, to) {
-  const messages = (await listMails(dir)).slice(before)
+export async function mailSince(dir, before, to) {
+  const messages = (await listMails(dir))
+    .slice(before)
   const found = messages.find((message) => message.to.includes(to))
   if (!found) {
     throw new Error(`no mail to ${to} in ${JSON.stringify(messages)}`)
@@ -23,7 +24,7 @@ async function mailSince(dir, before, to) {
   return found
 }
 
-function tokenFromMail(text, prefix) {
+export function tokenFromMail(text, prefix) {
   const match = text.match(new RegExp(`^${prefix}: (.+)$`, "m"))
   if (!match) {
     throw new Error(`missing ${prefix} in mail:\n${text}`)

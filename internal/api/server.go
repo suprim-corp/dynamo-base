@@ -64,7 +64,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /api/collections/{collection}/records/{id}", s.handleRecordUpdate)
 	s.mux.HandleFunc("DELETE /api/collections/{collection}/records/{id}", s.handleRecordDelete)
 
+	s.mux.HandleFunc("GET /api/collections/{collection}/auth-methods", s.handleAuthMethods)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-password", s.handleAuthWithPassword)
+	s.mux.HandleFunc("POST /api/collections/{collection}/request-otp", s.handleRequestOTP)
+	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-otp", s.handleAuthWithOTP)
+	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-totp", s.handleAuthWithTOTP)
+	s.mux.HandleFunc("POST /api/collections/{collection}/totp-enroll", s.handleTOTPEnroll)
+	s.mux.HandleFunc("POST /api/collections/{collection}/totp-confirm", s.handleTOTPConfirm)
+	s.mux.HandleFunc("POST /api/collections/{collection}/totp-disable", s.handleTOTPDisable)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-refresh", s.handleAuthRefresh)
 	s.mux.HandleFunc("POST /api/collections/{collection}/request-verification", s.handleRequestVerification)
 	s.mux.HandleFunc("POST /api/collections/{collection}/confirm-verification", s.handleConfirmVerification)
@@ -140,6 +147,18 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 	}
 
 	switch {
+	case errors.Is(err, core.ErrInvalidOTP):
+		writeError(w, http.StatusBadRequest, "Invalid or expired OTP.", nil)
+	case errors.Is(err, core.ErrInvalidTOTP):
+		writeError(w, http.StatusBadRequest, "Invalid TOTP code.", nil)
+	case errors.Is(err, core.ErrInvalidMFA):
+		writeError(w, http.StatusBadRequest, "Invalid or expired MFA session.", nil)
+	case errors.Is(err, core.ErrMFADifferentMethod):
+		writeError(w, http.StatusBadRequest, "A different authentication method is required.", nil)
+	case errors.Is(err, core.ErrTOTPNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "TOTP is not configured.", nil)
+	case errors.Is(err, core.ErrOTPNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "OTP is not configured.", nil)
 	case errors.Is(err, core.ErrInvalidToken):
 		writeError(w, http.StatusBadRequest, "Failed to verify token.", map[string]any{
 			"token": map[string]any{
