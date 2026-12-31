@@ -110,6 +110,12 @@ type Store interface {
 	DeleteRecords(ctx context.Context, collectionID string) error
 
 	PutAuthToken(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
+
+	GetOAuth2Link(ctx context.Context, collectionID, provider, providerUserID string) (map[string]any, error)
+	PutOAuth2LinkIfAbsent(ctx context.Context, collectionID, provider, providerUserID, recordID string) error
+	DeleteOAuth2Link(ctx context.Context, collectionID, provider, providerUserID string) error
+	DeleteOAuth2LinksForRecord(ctx context.Context, collectionID, recordID string) error
+	DeleteOAuth2LinksForCollection(ctx context.Context, collectionID string) error
 	PutAuthTokenIfAbsent(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
 	PutAuthTokenIfEtag(ctx context.Context, collectionID, recordID, tokenType, expectedEtag string, token map[string]any) error
 	GetAuthToken(ctx context.Context, collectionID, recordID, tokenType string) (map[string]any, error)

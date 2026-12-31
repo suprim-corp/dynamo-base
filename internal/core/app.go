@@ -4,6 +4,7 @@ package core
 
 import (
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -20,20 +21,26 @@ const (
 )
 
 var (
-	ErrNotFound           = store.ErrNotFound
-	ErrConflict           = store.ErrConflict
-	ErrRecordModified     = store.ErrRecordModified
-	ErrForbidden          = errors.New("forbidden")
-	ErrAuth               = errors.New("failed to authenticate")
-	ErrInvalidToken       = errors.New("invalid or expired token")
-	ErrMailNotConfigured  = errors.New("mail delivery is not configured")
-	ErrMailDelivery       = errors.New("mail delivery failed")
-	ErrInvalidOTP         = errors.New("invalid or expired OTP")
-	ErrInvalidTOTP        = errors.New("invalid TOTP code")
-	ErrInvalidMFA         = errors.New("invalid or expired MFA session")
-	ErrMFADifferentMethod = errors.New("a different authentication method is required")
-	ErrTOTPNotConfigured  = errors.New("TOTP is not configured")
-	ErrOTPNotConfigured   = errors.New("OTP is not configured")
+	ErrNotFound              = store.ErrNotFound
+	ErrConflict              = store.ErrConflict
+	ErrRecordModified        = store.ErrRecordModified
+	ErrForbidden             = errors.New("forbidden")
+	ErrAuth                  = errors.New("failed to authenticate")
+	ErrInvalidToken          = errors.New("invalid or expired token")
+	ErrMailNotConfigured     = errors.New("mail delivery is not configured")
+	ErrMailDelivery          = errors.New("mail delivery failed")
+	ErrInvalidOTP            = errors.New("invalid or expired OTP")
+	ErrInvalidTOTP           = errors.New("invalid TOTP code")
+	ErrInvalidMFA            = errors.New("invalid or expired MFA session")
+	ErrMFADifferentMethod    = errors.New("a different authentication method is required")
+	ErrTOTPNotConfigured     = errors.New("TOTP is not configured")
+	ErrOTPNotConfigured      = errors.New("OTP is not configured")
+	ErrOAuth2NotConfigured   = errors.New("OAuth2 is not configured")
+	ErrOAuth2Exchange        = errors.New("failed to exchange OAuth2 code")
+	ErrOAuth2UserInfo        = errors.New("failed to fetch OAuth2 user")
+	ErrOAuth2State           = errors.New("invalid or expired OAuth2 state")
+	ErrOAuth2EmailRequired   = errors.New("OAuth2 provider returned no verified email")
+	ErrOAuth2AccountConflict = errors.New("OAuth2 account is not linkable")
 )
 
 // MFARequiredError is returned after a valid first authentication factor when
@@ -92,33 +99,74 @@ func (a *Actor) AuthMap() map[string]any {
 
 // App is the service layer shared by HTTP handlers and the CLI.
 type App struct {
-	st            store.Store
-	blobs         blobstore.Store
-	realtime      *RealtimeBroker
-	mail          mailer.Mailer
-	mailTemplates *mailer.Templates
-	appName       string
-	appURL        string
-	authPolicy    AuthPolicy
-	authMu        sync.Mutex
-	authRate      map[string][]time.Time
-	authCooldown  map[string]time.Time
-	totpKey       []byte
-	otpPepper     []byte
-	otpGenerator  func(int) string
+	st               store.Store
+	blobs            blobstore.Store
+	realtime         *RealtimeBroker
+	mail             mailer.Mailer
+	mailTemplates    *mailer.Templates
+	appName          string
+	appURL           string
+	appURLConfigured bool
+	authPolicy       AuthPolicy
+	authMu           sync.Mutex
+	authRate         map[string][]time.Time
+	authCooldown     map[string]time.Time
+	totpKey          []byte
+	otpPepper        []byte
+	otpGenerator     func(int) string
+
+	oauth2SecretResolver func(string) string
+	oauth2RedirectURLs   []string
+	oauth2HTTPClient     *http.Client
 }
 
 // New creates an App backed by the provided store.
 func New(st store.Store) *App {
 	return &App{
-		st:            st,
-		realtime:      newRealtimeBroker(),
-		mailTemplates: mailer.DefaultTemplates(),
-		appName:       defaultAppName,
-		appURL:        defaultAppURL,
-		authRate:      map[string][]time.Time{},
-		authCooldown:  map[string]time.Time{},
+		st:               st,
+		realtime:         newRealtimeBroker(),
+		mailTemplates:    mailer.DefaultTemplates(),
+		appName:          defaultAppName,
+		appURL:           defaultAppURL,
+		authRate:         map[string][]time.Time{},
+		authCooldown:     map[string]time.Time{},
+		oauth2HTTPClient: &http.Client{Timeout: 10 * time.Second},
 	}
+}
+
+// SetOAuth2SecretResolver sets the lookup used to resolve provider
+// clientSecretEnv names. Missing names resolve to an empty string.
+func (a *App) SetOAuth2SecretResolver(fn func(string) string) {
+	a.oauth2SecretResolver = fn
+}
+
+// SetOAuth2RedirectURLs configures the exact allowed OAuth2 redirect URLs.
+// When empty, the request origin or configured app URL is allowed.
+func (a *App) SetOAuth2RedirectURLs(urls []string) {
+	a.oauth2RedirectURLs = append([]string(nil), urls...)
+}
+
+// OAuth2RedirectURLs returns the configured redirect URL allowlist.
+func (a *App) OAuth2RedirectURLs() []string {
+	return append([]string(nil), a.oauth2RedirectURLs...)
+}
+
+// SetOAuth2HTTPClient overrides the HTTP client used for provider exchange.
+func (a *App) SetOAuth2HTTPClient(client *http.Client) {
+	if client != nil {
+		a.oauth2HTTPClient = client
+	}
+}
+
+// AppURL returns the configured public application base URL.
+func (a *App) AppURL() string { return a.appURL }
+
+// AppURLConfigured reports whether SetAppInfo received a non-empty app URL.
+func (a *App) AppURLConfigured() bool { return a.appURLConfigured }
+
+// CheckAuthRate applies the configured per-IP auth request rate limit.
+func (a *App) CheckAuthRate(scope, clientIP string) error {
+	return a.checkAuthRate(scope, clientIP)
 }
 
 // SetBlobStore configures the store used for record file binaries.
@@ -181,6 +229,7 @@ func (a *App) SetAppInfo(name, appURL string) {
 	}
 	if appURL != "" {
 		a.appURL = appURL
+		a.appURLConfigured = true
 	}
 }
 

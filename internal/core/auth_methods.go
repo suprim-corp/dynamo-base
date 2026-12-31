@@ -21,15 +21,13 @@ func (a *App) CollectionAuthMethods(col map[string]any) (map[string]any, error) 
 	}
 	usernamePassword := passwordEnabled && containsString(identityFields, "username")
 	emailPassword := passwordEnabled && containsString(identityFields, "email")
+	oauth2Methods, legacyProviders := a.oauth2AuthMethods(col)
 	return map[string]any{
 		"password": map[string]any{
 			"enabled":        passwordEnabled,
 			"identityFields": identityFields,
 		},
-		"oauth2": map[string]any{
-			"enabled":   false,
-			"providers": []any{},
-		},
+		"oauth2": oauth2Methods,
 		"otp": map[string]any{
 			"enabled":  otpEnabled,
 			"duration": otpDuration,
@@ -41,7 +39,7 @@ func (a *App) CollectionAuthMethods(col map[string]any) (map[string]any, error) 
 		"totp": map[string]any{
 			"enabled": a.TOTPConfigured(),
 		},
-		"authProviders":    []any{},
+		"authProviders":    legacyProviders,
 		"usernamePassword": usernamePassword,
 		"emailPassword":    emailPassword,
 	}, nil

@@ -69,6 +69,37 @@ func (b *RealtimeBroker) Register(ip string) *RealtimeClient {
 	return c
 }
 
+// SendOAuth2 delivers an OAuth2 redirect payload to the realtime client that
+// owns the state client id and has an @oauth2 subscription. It returns false
+// when the client is missing, on another IP, unsubscribed or the queue is full.
+func (b *RealtimeBroker) SendOAuth2(state, ip string, data []byte) bool {
+	if state == "" || len(state) > 255 {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	client, ok := b.clients[state]
+	if !ok || !containsString(client.subscriptions, "@oauth2") {
+		return false
+	}
+	if client.ip != "" && ip != "" && client.ip != ip {
+		return false
+	}
+	select {
+	case client.out <- RealtimeMessage{Name: "@oauth2", Data: data}:
+	default:
+		return false
+	}
+	next := make([]string, 0, len(client.subscriptions))
+	for _, topic := range client.subscriptions {
+		if topic != "@oauth2" {
+			next = append(next, topic)
+		}
+	}
+	client.subscriptions = next
+	return true
+}
+
 // Unregister removes a client and closes its event channel.
 func (b *RealtimeBroker) Unregister(id string) {
 	b.mu.Lock()

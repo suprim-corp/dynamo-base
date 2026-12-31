@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -60,6 +61,7 @@ Environment:
   DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS max OTP/MFA/TOTP attempts per challenge (default 5)
   DYNAMO_BASE_AUTH_PEPPER              base64 or hex 32-byte key HMAC-ing OTP codes at rest
   DYNAMO_BASE_TOTP_KEY                 base64 or hex 32-byte key encrypting TOTP secrets at rest
+  DYNAMO_BASE_OAUTH2_REDIRECT_URLS     comma-separated exact OAuth2 redirect URL allowlist
 `
 
 func main() {
@@ -144,6 +146,15 @@ func runServe(args []string) error {
 	}
 	if len(totpKey) > 0 {
 		app.SetTOTPKey(totpKey)
+	}
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_OAUTH2_REDIRECT_URLS")); raw != "" {
+		var redirects []string
+		for _, redirectURL := range strings.Split(raw, ",") {
+			if redirectURL = strings.TrimSpace(redirectURL); redirectURL != "" {
+				redirects = append(redirects, redirectURL)
+			}
+		}
+		app.SetOAuth2RedirectURLs(redirects)
 	}
 	policy, err := loadAuthPolicy()
 	if err != nil {

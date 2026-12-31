@@ -14,6 +14,7 @@ const (
 	authMethodPassword = "password"
 	authMethodOTP      = "otp"
 	authMethodTOTP     = "totp"
+	authMethodOAuth2   = "oauth2"
 
 	authTokenTypeOTP         = "otp"
 	authTokenTypeMFA         = "mfa"

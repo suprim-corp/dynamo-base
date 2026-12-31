@@ -24,6 +24,24 @@ func presentCollection(col map[string]any) map[string]any {
 	delete(out, "indexGen")
 	delete(out, "indexSig")
 	delete(out, "indexBuildGen")
+	if oauth2, ok := out["oauth2"].(map[string]any); ok {
+		clean := cloneMap(oauth2)
+		if rawProviders, ok := clean["providers"].([]any); ok {
+			providers := make([]any, 0, len(rawProviders))
+			for _, raw := range rawProviders {
+				provider, ok := raw.(map[string]any)
+				if !ok {
+					providers = append(providers, raw)
+					continue
+				}
+				provider = cloneMap(provider)
+				delete(provider, "clientSecret")
+				providers = append(providers, provider)
+			}
+			clean["providers"] = providers
+		}
+		out["oauth2"] = clean
+	}
 	return out
 }
 
@@ -164,6 +182,17 @@ func (a *App) UpdateCollection(ctx context.Context, idOrName string, patch map[s
 			if v != nil && strVal(patch, "type") != collectionType(existing) {
 				return nil, &ValidationError{Fields: map[string]string{"type": "Collection type cannot be changed."}}
 			}
+			continue
+		case "oauth2":
+			if v == nil {
+				merged[k] = nil
+				continue
+			}
+			if _, ok := v.(map[string]any); !ok {
+				merged[k] = v
+				continue
+			}
+			merged[k] = mergeOAuth2Options(existing[k], v)
 			continue
 		case "authToken", "passwordAuth", "otp", "mfa":
 			oldNested, _ := existing[k].(map[string]any)
@@ -337,6 +366,7 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 	if err := a.st.DeleteCollection(ctx, cid, collectionName(col)); err != nil {
 		return err
 	}
+	_ = a.st.DeleteOAuth2LinksForCollection(ctx, cid)
 	if a.blobs != nil {
 		_ = a.blobs.DeletePrefix(ctx, collectionFilesPrefix(cid))
 	}
@@ -362,6 +392,7 @@ func (a *App) TruncateCollection(ctx context.Context, idOrName string) error {
 	if err := a.executeCascade(ctx, col, ids); err != nil {
 		return err
 	}
+	_ = a.st.DeleteOAuth2LinksForCollection(ctx, collectionID(col))
 	if collectionIsAuth(col) {
 		a.realtime.resetAuthForCollection(collectionID(col))
 	}
