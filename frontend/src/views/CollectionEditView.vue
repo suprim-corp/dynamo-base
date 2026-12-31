@@ -127,6 +127,10 @@ onBeforeUnmount(() => {
     <div class="editor-layout">
       <div class="editor-top">
         <RouterLink class="back-link" :to="{ name: 'collections' }">← Collections</RouterLink>
+        <RouterLink v-if="exists && currentId" class="btn-row"
+          :to="{ name: 'records', params: { collection: currentId } }">
+          View records
+        </RouterLink>
       </div>
 
       <div class="page-head">

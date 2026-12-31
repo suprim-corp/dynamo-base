@@ -6,6 +6,9 @@ import { createAppRouter } from './router'
 import './styles.css'
 import './styles/admin-base.css'
 import './styles/admin-forms.css'
+import './styles/admin-records.css'
+import './styles/admin-record-form.css'
+import './styles/admin-record-fields.css'
 
 const router = createAppRouter()
 

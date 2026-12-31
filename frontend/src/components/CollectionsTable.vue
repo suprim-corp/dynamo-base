@@ -58,6 +58,12 @@ function fieldCount(collection: CollectionRecord): number {
             <div class="table-actions">
               <RouterLink
                 class="btn-row"
+                :to="{ name: 'records', params: { collection: collection.id } }"
+              >
+                Records
+              </RouterLink>
+              <RouterLink
+                class="btn-row"
                 :to="{ name: 'collection-edit', params: { collection: collection.id } }"
               >
                 Edit

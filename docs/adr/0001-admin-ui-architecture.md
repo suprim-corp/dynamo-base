@@ -73,15 +73,40 @@ navigation.
   name/type and cannot be deleted or truncated from the UI. Delete/truncate
   and destructive schema saves (removed/renamed fields or changed field types)
   require confirmation naming the affected fields; cancelling aborts the save.
-  Server validation errors map to the originating input/section; dirty forms
+  Server validation errors map to the
+  originating input/section; dirty forms
   block route changes and `beforeunload`; the confirmation dialog traps focus
   and restores it to the trigger on close.
+- **Record browser and editor:** `/collections/:collection/records` lists
+  records with search over text-like fields, an optional filter expression,
+  a visual field/operator/value condition builder that appends to it, sort and
+  per-page controls, selectable columns, page selection with bulk
+  delete, and explicit loading/empty/error states. Cursor mode is the default;
+  the server rejects cursor mode for sorts that are not index-ordered, so the
+  client falls back to offset pagination on the cursor validation error.
+  Realtime uses `EventSource` plus the authenticated `POST /api/realtime`
+  subscribe handshake and refreshes the active page (debounced) while paused or
+  closed streams do nothing. `/collections/:collection/records/new` and
+  `/collections/:collection/records/:id` render field inputs from the schema:
+  null/empty values are converted to typed JSON or multipart fields, files
+  upload with `field`/`field+`/`field-` modifiers, protected previews use
+  `/api/files/token`, and server field errors map to inputs. Relation pickers
+  search the target collection and reuse `expand` labels when present. The
+  editor keeps dirty forms on remote update events with a reload notice, and
+  disables saving after a remote delete. New-record saves replace the route
+  with the created record URL; delete and dirty-route guards use the same
+  confirmation dialog and native confirm guard as collection editing.
 - **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store and
   MFA helpers, redirect sanitizer, router guards, login/MFA, overview,
   collection list/editor/field-builder views, rule-mode validation, destructive
-  save confirmation and dialog focus handling. Go tests cover the embedded
-  handler, SPA fallback, cache headers, ETag handling, method restrictions,
-  traversal rejection and coexistence with API CSP headers.
+  save confirmation and dialog focus handling. Record view/component tests cover
+  cursor/offset pagination, search/filter/sort, column selection, bulk/single
+  delete confirmations, realtime refresh/pause, typed JSON/multipart form
+  payloads, relation picking/expand labels, file upload/remove/protected token
+  handling, password/validation behavior, unsaved guards and realtime editor
+  notices. Go tests cover the embedded handler, SPA fallback, cache headers,
+  ETag handling, method restrictions, traversal rejection, multipart clearing
+  semantics and coexistence with API CSP headers.
 
 ## Alternatives considered
 
@@ -96,7 +121,7 @@ navigation.
 
 - `go build` and `go test` work without Node/Bun installed because `dist/` is
   committed; rebuilding the UI requires Bun (or npm) and `frontend/` sources.
-- The repository carries generated assets (currently about 120 KB) that must be
+- The repository carries generated assets (currently about 235 KB) that must be
   refreshed when `frontend/` changes.
 - Storing the bearer token in `localStorage` is consistent with PocketBase's
   admin, but means XSS would expose the token; the strict CSP and escaped
