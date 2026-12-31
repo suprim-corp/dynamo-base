@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { authState, logout } from '../lib/auth'
 
 const props = defineProps<{
@@ -8,8 +8,12 @@ const props = defineProps<{
 }>()
 
 const router = useRouter()
+const route = useRoute()
 const brand = computed(() => props.appName || 'DynamoBase')
 const email = computed(() => authState.record?.email ?? '')
+const collectionsActive = computed(
+  () => route.path === '/collections' || route.path.startsWith('/collections/'),
+)
 
 async function signOut(): Promise<void> {
   logout()
@@ -21,11 +25,31 @@ async function signOut(): Promise<void> {
   <div class="shell">
     <header class="shell-header">
       <div class="shell-header-inner">
-        <RouterLink class="brand" to="/" :aria-label="`${brand} admin overview`">
-          <span class="brand-mark" aria-hidden="true">DB</span>
-          <span class="brand-name">{{ brand }}</span>
-          <span class="brand-badge">Admin</span>
-        </RouterLink>
+        <div class="shell-left">
+          <RouterLink class="brand" to="/" :aria-label="`${brand} admin overview`">
+            <span class="brand-mark" aria-hidden="true">DB</span>
+            <span class="brand-name">{{ brand }}</span>
+            <span class="brand-badge">Admin</span>
+          </RouterLink>
+          <nav class="shell-nav" aria-label="Primary">
+            <RouterLink
+              class="nav-link"
+              :class="{ active: route.name === 'home' }"
+              :aria-current="route.name === 'home' ? 'page' : undefined"
+              to="/"
+            >
+              Overview
+            </RouterLink>
+            <RouterLink
+              class="nav-link"
+              :class="{ active: collectionsActive }"
+              :aria-current="collectionsActive ? 'page' : undefined"
+              to="/collections"
+            >
+              Collections
+            </RouterLink>
+          </nav>
+        </div>
         <div class="account">
           <span v-if="email" class="account-email" :title="email">{{ email }}</span>
           <button type="button" class="btn-ghost" @click="signOut">Sign out</button>
@@ -63,6 +87,39 @@ async function signOut(): Promise<void> {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.shell-left {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.shell-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-link {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.nav-link:hover {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.nav-link.active {
+  color: var(--text);
+  background: var(--bg);
 }
 
 .brand {

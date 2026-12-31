@@ -355,10 +355,26 @@ later retry, and expiry follows the JWT `exp`. Any API `401` or `403` clears
 the session and returns the browser to login. The session is stored in
 `localStorage` under `dynamobase_admin_auth`.
 
-The current slice ships superuser sign-in (including MFA second factors),
-session persistence/expiry, logout, guarded routing and an overview dashboard
-fed by `/api/health`, `/api/settings` and `/api/collections`. Collection and
-record management and operational screens are follow-up slices of issue #9.
+The current build ships:
+
+- superuser sign-in (including MFA second factors), session
+  persistence/expiry, logout and guarded routing;
+- an overview dashboard fed by `/api/health`, `/api/settings` and
+  `/api/collections`;
+- the collection builder: list/search/filter, create, edit, duplicate, delete
+  and truncate with confirmations; field builder for every supported field
+  type and option (including relation targets, select values, file limits,
+  indexed flags and system fields shown read-only); and an API-rules editor
+  with an explicit access mode per rule: Superusers only (`null`), Filter
+  expression (non-empty string) or Public access (`""`). Changing mode never
+  silently grants public access and preserves a typed expression; client
+  validation rejects empty expressions and select fields without options.
+  Server validation errors map back to the name, fields or rule inputs.
+  Saving an update that removes or renames fields, or changes field types,
+  asks for confirmation naming the affected fields before persisting.
+  Navigating away with unsaved changes also asks for confirmation.
+
+Record management and operational screens are follow-up slices of issue #9.
 
 Serving behavior:
 

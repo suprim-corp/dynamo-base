@@ -35,6 +35,7 @@ async function mountHome() {
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: HomeView },
+      { path: '/collections', name: 'collections', component: HomeView },
       { path: '/login', name: 'login', component: HomeView },
     ],
   })
