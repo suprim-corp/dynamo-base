@@ -79,6 +79,7 @@ func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any
 		switch {
 		case err == nil:
 			a.deleteAuthTokensForRecord(ctx, *col, id)
+			_ = a.st.DeleteOAuth2LinksForRecord(ctx, collectionID(*col), id)
 			return rec, nil
 		case errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries:
 			continue

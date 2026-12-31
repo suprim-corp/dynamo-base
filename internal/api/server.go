@@ -66,6 +66,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/collections/{collection}/auth-methods", s.handleAuthMethods)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-password", s.handleAuthWithPassword)
+	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-oauth2", s.handleAuthWithOAuth2)
+	s.mux.HandleFunc("GET /api/oauth2-redirect", s.handleOAuth2Redirect)
+	s.mux.HandleFunc("POST /api/oauth2-redirect", s.handleOAuth2Redirect)
 	s.mux.HandleFunc("POST /api/collections/{collection}/request-otp", s.handleRequestOTP)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-otp", s.handleAuthWithOTP)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-totp", s.handleAuthWithTOTP)
@@ -159,6 +162,18 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 		writeError(w, http.StatusServiceUnavailable, "TOTP is not configured.", nil)
 	case errors.Is(err, core.ErrOTPNotConfigured):
 		writeError(w, http.StatusServiceUnavailable, "OTP is not configured.", nil)
+	case errors.Is(err, core.ErrOAuth2NotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "OAuth2 authentication is not configured.", nil)
+	case errors.Is(err, core.ErrOAuth2Exchange):
+		writeError(w, http.StatusBadRequest, "Failed to fetch OAuth2 token.", nil)
+	case errors.Is(err, core.ErrOAuth2UserInfo):
+		writeError(w, http.StatusBadRequest, "Failed to fetch OAuth2 user.", nil)
+	case errors.Is(err, core.ErrOAuth2State):
+		writeError(w, http.StatusBadRequest, "Invalid or expired OAuth2 state.", nil)
+	case errors.Is(err, core.ErrOAuth2EmailRequired):
+		writeError(w, http.StatusBadRequest, "The OAuth2 provider did not return a verified email.", nil)
+	case errors.Is(err, core.ErrOAuth2AccountConflict):
+		writeError(w, http.StatusBadRequest, "Failed to authenticate.", nil)
 	case errors.Is(err, core.ErrInvalidToken):
 		writeError(w, http.StatusBadRequest, "Failed to verify token.", map[string]any{
 			"token": map[string]any{

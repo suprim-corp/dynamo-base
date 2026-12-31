@@ -47,6 +47,13 @@ func TestPocketBaseSDK(t *testing.T) {
 	env.app.SetMailer(&fileMailer{dir: mailDir})
 	env.app.SetTOTPKey([]byte("0123456789abcdef0123456789abcdef"))
 	env.app.SetOTPPepper([]byte("0123456789abcdef0123456789abcdef"))
+	mockOAuth2 := newMockOAuth2Provider(t)
+	env.app.SetOAuth2SecretResolver(func(name string) string {
+		if name == "POCKETBASE_OAUTH2_MOCK_SECRET" {
+			return mockOAuth2ClientSecret
+		}
+		return ""
+	})
 
 	const superuserEmail = "sdk-admin@example.com"
 	const superuserPassword = "sdk-admin-password"
@@ -82,6 +89,7 @@ func TestPocketBaseSDK(t *testing.T) {
 		"POCKETBASE_SUPERUSER_EMAIL="+superuserEmail,
 		"POCKETBASE_SUPERUSER_PASSWORD="+superuserPassword,
 		"POCKETBASE_MAIL_DIR="+mailDir,
+		"POCKETBASE_OAUTH2_MOCK_URL="+mockOAuth2.URL(),
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -17,6 +17,7 @@ const (
 )
 
 func applyAuthExtraDefaults(col map[string]any) {
+	applyOAuth2Defaults(col)
 	otp, ok := col["otp"].(map[string]any)
 	if col["otp"] == nil || !ok {
 		if col["otp"] == nil {
@@ -85,6 +86,7 @@ func validateAuthExtraOptions(col map[string]any, verr *ValidationError) {
 	if !collectionIsAuth(col) {
 		return
 	}
+	validateOAuth2Options(col, verr)
 	if raw, exists := col["otp"]; exists && raw != nil {
 		if _, ok := raw.(map[string]any); !ok {
 			verr.add("otp", "Must be an object.")
@@ -129,6 +131,9 @@ func validateAuthExtraOptions(col map[string]any, verr *ValidationError) {
 		methods++
 	}
 	if otpEnabled {
+		methods++
+	}
+	if oauth2Enabled(col) {
 		methods++
 	}
 	if methods < 2 {

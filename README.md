@@ -303,8 +303,10 @@ The HTTP server applies a small middleware chain to every request:
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
 | GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields`/`cursor` |
 | GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
-| GET              | `/api/collections/{collection}/auth-methods`       | enabled password/OTP/MFA/TOTP methods and durations           |
+| GET              | `/api/collections/{collection}/auth-methods`       | enabled password/OAuth2/OTP/MFA/TOTP methods and provider info |
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}` or `401 {mfaId}`                     |
+| POST             | `/api/collections/{collection}/auth-with-oauth2`   | exchange `{provider, code, codeVerifier, redirectURL}` server-side |
+| GET/POST         | `/api/oauth2-redirect`                             | SDK redirect bridge; forwards code/state to `@oauth2` realtime topic |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
 | POST             | `/api/collections/{collection}/request-verification` | send verification email; always 204 for unknown emails     |
 | POST             | `/api/collections/{collection}/confirm-verification` | consume a verification token and set `verified`             |
@@ -454,8 +456,8 @@ Auth collections have two auth options with defaults:
   (10-86400), `length` is digits (4-10).
 - `mfa`: `{ enabled: false, duration: 600, rule: "" }`; `duration` is seconds
   (10-86400) and `rule` is an optional record filter. Enabling MFA requires at
-  least two auth methods: password auth and OTP both enabled. TOTP is an
-  alternative second factor for records that enroll it.
+  least two auth methods enabled among password auth, OAuth2 and OTP. TOTP is
+  an alternative second factor for records that enroll it.
 
 OTP sign-in:
 
@@ -502,8 +504,79 @@ TOTP:
 - TOTP codes are compared in constant time; the successful time step is stored
   as `lastUsedStep` so a code cannot be replayed, including across concurrent
   challenges. Each challenge permits at most `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`
-  failures. TOTP enable/disable rotates `tokenKey` and writes a realtime auth
-  sync event.
+  failures.
+- TOTP enable/disable rotates `tokenKey` and writes a realtime auth sync event.
+
+## OAuth2
+
+Auth collections can enable OAuth2 providers with the `oauth2` option:
+
+```json
+{
+  "oauth2": {
+    "enabled": true,
+    "providers": [
+      {
+        "name": "google",
+        "clientId": "your-client-id",
+        "clientSecretEnv": "GOOGLE_OAUTH_CLIENT_SECRET",
+        "scopes": ["openid", "email", "profile"],
+        "pkce": true
+      }
+    ],
+    "mappedFields": {
+      "id": "",
+      "name": "name",
+      "username": "username",
+      "avatarURL": ""
+    }
+  }
+}
+```
+
+- Built-in defaults exist for `google`, `github` and `oidc`/`oidc2`/`oidc3`.
+  Any other provider name uses the generic OIDC/OAuth2 adapter and requires
+  `authURL`, `tokenURL` and `userInfoURL`; all providers can override these
+  URLs, `displayName`, `scopes` and `pkce`.
+- Client secrets are never stored in the collection. `clientSecretEnv` names
+  an environment variable resolved when exchanging a code; a raw
+  `clientSecret` field is rejected with a validation error.
+- `GET /api/collections/{collection}/auth-methods` returns each enabled
+  provider's `name`, `displayName`, `authURL`, signed `state`, PKCE
+  `codeVerifier`/`codeChallenge`/`codeChallengeMethod` and no client secret.
+- `POST /api/collections/{collection}/auth-with-oauth2` accepts
+  `{provider, code, codeVerifier, redirectURL, state?, createData?, mfaId?}` and
+  returns `{token, record, meta}` (or `401 {mfaId}` when MFA is required).
+  Authorization code exchange and userinfo calls happen server-side. Provider
+  failures return generic 400 errors without upstream response bodies, tokens
+  or secrets.
+- Redirect URLs must be absolute `http(s)://<origin>/api/oauth2-redirect` URLs
+  without query/fragment. When `DYNAMO_BASE_OAUTH2_REDIRECT_URLS` is set, only
+  exact listed URLs are accepted; otherwise the request origin and configured
+  `DYNAMO_BASE_APP_URL` origin are accepted. The redirect page never reflects
+  provider errors into HTML.
+- The official SDK `authWithOAuth2` realtime flow is supported: the SDK
+  subscribes to `@oauth2` on `/api/realtime`, opens the provider URL with
+  PKCE, and `GET/POST /api/oauth2-redirect` delivers `{state, code, error}` to
+  that realtime client. Delivery requires a matching subscribed client id and
+  matching client IP, and the subscription is single-use. The optional signed
+  `state` parameter can be sent to `auth-with-oauth2` for direct flows and is
+  bound to the collection, provider and PKCE challenge with a 10-minute
+  expiry.
+- Provider subject links are stored as unique `(collection, provider, subject)`
+  mappings using conditional DynamoDB writes. Re-login reuses the linked
+  record. A new record is created only if `createRule` allows it, using a
+  random unusable password and `verified=true` when the provider asserts a
+  verified email. Email-based linking requires a provider-verified email; an
+  existing unverified record is safely claimed by resetting its password,
+  rotating `tokenKey`, marking it verified and clearing previous OAuth2 links
+  before linking.
+- `authRule` and MFA are applied through the same `completeAuth` path as other
+  login methods. Records created without a provider-verified email are
+  rejected with 400.
+- Provider adapters extract verified emails only: Google/OIDC require
+  `email_verified` truthy; GitHub uses `/user` plus the primary verified entry
+  from `/user/emails`. OIDC `email_verified` accepts boolean or string values.
 
 ## Known limitations and next steps
 
@@ -572,8 +645,12 @@ These are deliberate for the first version and are the places to optimize next:
   two built-in methods.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
-  OAuth2 flows, JS/Go hooks, settings, logs, backups,
+  JS/Go hooks, settings, logs, backups,
   cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
+- **OAuth2 limitations:** `userInfoURL` is required (id_token-only OIDC/JWKS
+  validation is not implemented), avatar URLs mapped to file fields are not
+  downloaded, and provider client secrets must resolve from environment
+  variables via `clientSecretEnv`; raw `clientSecret` values are rejected.
 
 ## Configuration
 
@@ -613,6 +690,7 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`     | `5`           | maximum failures per OTP, MFA or TOTP challenge                                                          |
 | `DYNAMO_BASE_AUTH_PEPPER`                     | empty         | base64 or hex 32-byte key HMAC-ing OTP codes at rest; empty disables OTP with `503`                      |
 | `DYNAMO_BASE_TOTP_KEY`                        | empty         | base64 or hex 32-byte key encrypting TOTP secrets at rest; empty disables TOTP with `503`                |
+| `DYNAMO_BASE_OAUTH2_REDIRECT_URLS`            | empty         | comma-separated exact OAuth2 redirect URL allowlist; empty allows request/AppURL origin + `/api/oauth2-redirect` |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
 Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
@@ -695,7 +773,8 @@ indexes, index reconciliation on updates/deletes, cursor pagination and
 realtime subscriptions, relation validation, expand, join filters, set
 modifiers and cascade deletes, plus multipart file uploads, `pb.files.getURL`,
 protected file tokens, file replacement/append/subtract and deletion cleanup,
-account email flows, OTP sign-in, MFA with OTP and TOTP enrollment/MFA.
+account email flows, OTP sign-in, MFA with OTP and TOTP enrollment/MFA,
+and the official SDK realtime OAuth2 redirect/code exchange flow.
 Middleware tests cover CORS allowlist and preflight, security headers, body
 limits, auth-header requests and SSE CORS.
 `TestPocketBaseSDK` needs the SDK

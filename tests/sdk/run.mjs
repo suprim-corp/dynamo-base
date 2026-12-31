@@ -12,6 +12,7 @@ import { runRelationFlow } from "./relation-flow.mjs"
 import { runEmailFlow } from "./email-flow.mjs"
 import { runOTPFlow } from "./otp-flow.mjs"
 import { runTOTPFlow } from "./totp-flow.mjs"
+import { runOAuth2Flow } from "./oauth2-flow.mjs"
 
 if (typeof globalThis.EventSource === "undefined") {
   globalThis.EventSource = EventSource
@@ -195,6 +196,9 @@ if (mailDir) {
   await runEmailFlow(pb, baseUrl, mailDir)
   await runOTPFlow(pb, baseUrl, mailDir)
   await runTOTPFlow(pb, baseUrl)
+}
+if (process.env.POCKETBASE_OAUTH2_MOCK_URL) {
+  await runOAuth2Flow(pb, baseUrl)
 }
 
 console.log(`ALL ${totalSteps()} POCKETBASE SDK STEPS PASSED`)
