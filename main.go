@@ -17,6 +17,7 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/mailer"
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
@@ -40,6 +41,22 @@ Environment:
   DYNAMO_BASE_METRICS_NAMESPACE   CloudWatch EMF namespace for realtime metrics (empty disables metrics)
   DYNAMO_BASE_WAIT_TIMEOUT_SECONDS table/stream transition wait timeout (default 300)
   DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS clock skew tolerance for restarted stream scope cutoff (default 120)
+  DYNAMO_BASE_MAILER                    account mail driver: disabled, smtp or ses (default disabled)
+  DYNAMO_BASE_SMTP_HOST                 SMTP server host (DYNAMO_BASE_MAILER=smtp)
+  DYNAMO_BASE_SMTP_PORT                 SMTP port (default 587)
+  DYNAMO_BASE_SMTP_USERNAME             optional SMTP username
+  DYNAMO_BASE_SMTP_PASSWORD             optional SMTP password
+  DYNAMO_BASE_SMTP_FROM                 required From address for SMTP
+  DYNAMO_BASE_SMTP_TLS                  use STARTTLS/implicit TLS (default true)
+  DYNAMO_BASE_SMTP_TIMEOUT_SECONDS      SMTP dial/IO timeout (default 15)
+  DYNAMO_BASE_SES_FROM                  required verified From address for SES
+  DYNAMO_BASE_SES_ENDPOINT              optional custom SES endpoint
+  DYNAMO_BASE_APP_NAME                  app name shown in account emails (default DynamoBase)
+  DYNAMO_BASE_APP_URL                   app base URL used in email links (default http://127.0.0.1:8090)
+  DYNAMO_BASE_MAIL_TEMPLATE_DIR         optional directory overriding email templates
+  DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS    account token lifetime (default 259200)
+  DYNAMO_BASE_AUTH_COOLDOWN_SECONDS     resend cooldown per email/record (default 60)
+  DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE request attempts per IP per minute (default 20)
 `
 
 func main() {
@@ -111,6 +128,24 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
+	policy, err := loadAuthPolicy()
+	if err != nil {
+		return err
+	}
+	app.SetAuthPolicy(policy)
+	app.SetAppInfo(os.Getenv("DYNAMO_BASE_APP_NAME"), os.Getenv("DYNAMO_BASE_APP_URL"))
+	templates, err := mailer.LoadTemplates(os.Getenv("DYNAMO_BASE_MAIL_TEMPLATE_DIR"))
+	if err != nil {
+		return fmt.Errorf("initialize mail templates: %w", err)
+	}
+	app.SetMailTemplates(templates)
+	mail, err := mailer.FromEnv(ctx)
+	if err != nil {
+		return fmt.Errorf("initialize mailer: %w", err)
+	}
+	if mail != nil {
+		app.SetMailer(mail)
+	}
 	consumerOpts := []realtime.Option{realtime.WithInstanceID(os.Getenv("DYNAMO_BASE_STREAM_INSTANCE_ID"))}
 	if namespace := os.Getenv("DYNAMO_BASE_METRICS_NAMESPACE"); namespace != "" {
 		consumerOpts = append(consumerOpts, realtime.WithMetricsNamespace(namespace))

@@ -78,6 +78,7 @@ func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any
 		err = a.st.DeleteRecordIfRev(ctx, cid, id, rec, recordIndexState(*col), rev)
 		switch {
 		case err == nil:
+			a.deleteAuthTokensForRecord(ctx, *col, id)
 			return rec, nil
 		case errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries:
 			continue

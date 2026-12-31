@@ -401,5 +401,6 @@ func (d *Dynamo) ListRecordsConsistent(ctx context.Context, collectionID string)
 // index entries are not missed.
 func (d *Dynamo) DeleteRecords(ctx context.Context, collectionID string) error {
 	prefixes := append([]string{recordScopePrefix(collectionID)}, indexScopePrefixes(collectionID)...)
+	prefixes = append(prefixes, authTokenScopePrefix(collectionID))
 	return d.deleteByScanPrefixes(ctx, prefixes)
 }

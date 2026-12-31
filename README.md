@@ -240,7 +240,7 @@ request on the same client id.
 
 1. `Authorization` token is verified with HS256. The signing key is
    `record.tokenKey + collection.authToken.secret`, the same construction as
-   PocketBase; changing a password rotates `tokenKey` and revokes old tokens.
+   PocketBase; changing a password or email rotates `tokenKey` and revokes old tokens.
 2. API rules (`listRule`/`viewRule`/`createRule`/`updateRule`/`deleteRule`) and
    client `filter`/`sort` are evaluated with the `fexpr` AST in memory, with
    `@request.auth.*`, `@request.body.*`, `@request.query.*` and `@now`-style
@@ -278,6 +278,11 @@ The HTTP server applies a small middleware chain to every request:
   `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
   `Strict-Transport-Security` is sent when the request arrives over TLS. JSON
   responses default to `Cache-Control: no-store`.
+- **Client IP resolution**: direct peer addresses are used by default. If the
+  API runs behind a reverse proxy, list the proxy IPs/CIDRs in
+  `DYNAMO_BASE_TRUSTED_PROXIES` (comma-separated); only requests from those
+  peers may supply `X-Forwarded-For`/`X-Real-IP` for rate limiting and realtime
+  client IP checks. Invalid forwarded values fall back to the direct peer.
 - **Request body limit**: JSON bodies are limited to `DYNAMO_BASE_MAX_BODY_BYTES`
   (default 4 MiB); multipart record uploads are limited to
   `DYNAMO_BASE_MAX_UPLOAD_BYTES` (default 64 MiB), and every file part is also
@@ -300,6 +305,12 @@ The HTTP server applies a small middleware chain to every request:
 | GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}`                                     |
 | POST             | `/api/collections/{collection}/auth-refresh`       | refreshable tokens (including expired ones)                   |
+| POST             | `/api/collections/{collection}/request-verification` | send verification email; always 204 for unknown emails     |
+| POST             | `/api/collections/{collection}/confirm-verification` | consume a verification token and set `verified`             |
+| POST             | `/api/collections/{collection}/request-password-reset` | send reset email; always 204 for unknown emails           |
+| POST             | `/api/collections/{collection}/confirm-password-reset` | consume a reset token and replace the password             |
+| POST             | `/api/collections/{collection}/request-email-change` | authenticated record requests confirmation for a new email  |
+| POST             | `/api/collections/{collection}/confirm-email-change` | consume an email-change token with the current password    |
 | POST             | `/api/collections/_superusers/auth-with-password`  | superuser login                                               |
 | GET              | `/api/realtime`                                    | SSE connection; emits `PB_CONNECT` and subscribed events      |
 | POST             | `/api/realtime`                                    | update subscriptions for a connected realtime client          |
@@ -363,6 +374,69 @@ does not implement thumbnails,
 presigned uploads, remote file URLs or range requests; multipart parts are
 buffered in memory under the upload and field limits.
 
+## Account email flows
+
+Auth collections support email verification, password reset and email change
+through the PocketBase SDK-compatible endpoints listed above. Set
+`DYNAMO_BASE_MAILER` to `smtp` or `ses` to deliver mail; when it is empty or
+`disabled`, request endpoints return `503` and no tokens are created.
+
+Body fields and responses:
+
+| Endpoint | Body | Success |
+| --- | --- | --- |
+| `request-verification` | `email` | `204`; unknown or already verified email is also `204` without mail |
+| `confirm-verification` | `token` | `204`, record `verified` becomes `true` |
+| `request-password-reset` | `email` | `204`; unknown email or disabled password auth is also `204` |
+| `confirm-password-reset` | `token`, `password`, `passwordConfirm` | `204`; old password stops working and old sessions are revoked |
+| `request-email-change` | `newEmail` plus authenticated record | `204`; confirmation mail goes to `newEmail` |
+| `confirm-email-change` | `token`, `password` | `204`; email changes, `verified` becomes `true`, old sessions are revoked |
+
+Tokens are opaque `v1.<base64 recordId>.<random>` values. Only their SHA-256
+hash is stored in DynamoDB as an `auth_token#<collectionId>#<recordId>#<type>`
+item; there is one active token per record and flow, so requesting a new token
+supersedes the previous one. Tokens expire after
+`DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS` (default 3 days), are consumed atomically
+with a conditional delete, and become invalid when the record's `tokenKey`
+rotates or its email changes. Confirm endpoints validate input before consuming
+the token and return `400` with `data.token.code = "validation_invalid_token"`
+for missing, expired, superseded or reused tokens without revealing whether the
+account exists.
+
+Request endpoints are rate-limited per client IP
+(`DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE`, default 20, response `429` with
+`Retry-After`) and per email/record resend cooldown
+(`DYNAMO_BASE_AUTH_COOLDOWN_SECONDS`, default 60). Verification and password
+reset requests return `204` even when mail delivery fails or the email is
+unknown; failed delivery removes the token and cooldown so a retry sends again.
+Email-change requests are authenticated and return `502` when delivery fails,
+also removing the token and cooldown. Mail secrets and tokens are never logged.
+
+Mail drivers:
+
+- **SMTP** (`DYNAMO_BASE_MAILER=smtp`): `DYNAMO_BASE_SMTP_HOST`,
+  `DYNAMO_BASE_SMTP_PORT` (default 587), `DYNAMO_BASE_SMTP_USERNAME` /
+  `DYNAMO_BASE_SMTP_PASSWORD`, `DYNAMO_BASE_SMTP_FROM`,
+  `DYNAMO_BASE_SMTP_TLS` (default `true`; STARTTLS, or implicit TLS on port
+  465) and `DYNAMO_BASE_SMTP_TIMEOUT_SECONDS` (default 15).
+- **Amazon SES v2** (`DYNAMO_BASE_MAILER=ses`): `DYNAMO_BASE_SES_FROM` must be a
+  valid and verified SES sender; `AWS_REGION`/`AWS_DEFAULT_REGION` must be set
+  explicitly; static credentials must provide both `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`, or credentials can use the AWS SDK default chain;
+  `DYNAMO_BASE_SES_ENDPOINT` overrides the endpoint for test environments.
+
+Templates are rendered with `text/template` using safe context: `.App.Name`,
+`.App.URL`, `.Collection.ID`, `.Collection.Name`, `.Collection.Type`,
+`.Record` (presented auth record without secrets), `.Email`, `.NewEmail`,
+`.Token`, `.ActionURL` and `.ExpiresAt`. Default templates are embedded under
+`internal/mailer/templates/`; `DYNAMO_BASE_MAIL_TEMPLATE_DIR` can override any
+of `verification.subject.txt`, `verification.text.txt`,
+`password_reset.subject.txt`, `password_reset.text.txt`,
+`email_change.subject.txt` and `email_change.text.txt`.
+`DYNAMO_BASE_APP_NAME` and `DYNAMO_BASE_APP_URL` control the app context and
+default action links (`/verify-email`, `/reset-password`,
+`/confirm-email-change` with `?token=`).
+
 ## Known limitations and next steps
 
 These are deliberate for the first version and are the places to optimize next:
@@ -420,9 +494,14 @@ These are deliberate for the first version and are the places to optimize next:
   cleanup runs as best-effort after database writes; a crash between an S3
   upload and the DynamoDB write can leave unreferenced objects that need an
   external prefix sweep.
+- **Account tokens are single-item per record/flow.** Requesting a new token
+  replaces the previous one; unconsumed expired token items remain until
+  overwritten or the record/collection is deleted. Rate limits and cooldowns
+  are process-local (plus persisted `lastSentAt` cooldown on the token item), so
+  multiple API instances do not share request counters.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
-  OAuth2/OTP/MFA/email verification flows, JS/Go hooks, settings, logs, backups,
+  OAuth2/OTP/MFA flows, JS/Go hooks, settings, logs, backups,
   cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
 
 ## Configuration
@@ -439,10 +518,27 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS`      | `120`         | clock-skew tolerance when filtering resumed unseen-shard stream records               |
 | `DYNAMO_BASE_CORS_ORIGINS`                    | empty         | comma-separated allowed browser origins; same-origin is always allowed; `*` only without credentials |
 | `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS`          | `false`       | send `Access-Control-Allow-Credentials`; cannot be combined with `*`                                   |
+| `DYNAMO_BASE_TRUSTED_PROXIES`                 | empty         | comma-separated proxy IPs/CIDRs allowed to supply `X-Forwarded-For`/`X-Real-IP` for client IP limits   |
 | `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum JSON request body size in bytes; larger requests get `413`                                      |
 | `DYNAMO_BASE_MAX_UPLOAD_BYTES`                | `67108864`    | maximum multipart record upload body size in bytes; larger requests get `413`                           |
 | `DYNAMO_BASE_FILES_BUCKET`                    | empty         | private S3 bucket for record files; empty disables uploads with `503`                                   |
 | `DYNAMO_BASE_FILES_ENDPOINT`                  | -             | custom S3 endpoint for MinIO/LocalStack; uses path-style addressing                                     |
+| `DYNAMO_BASE_MAILER`                          | `disabled`    | account mail driver: `disabled`, `smtp` or `ses`                                                        |
+| `DYNAMO_BASE_SMTP_HOST`                       | -             | SMTP server host (required for `smtp`)                                                                  |
+| `DYNAMO_BASE_SMTP_PORT`                       | `587`         | SMTP port                                                                                                |
+| `DYNAMO_BASE_SMTP_USERNAME`                   | empty         | SMTP username (optional)                                                                                |
+| `DYNAMO_BASE_SMTP_PASSWORD`                   | empty         | SMTP password (optional, never logged)                                                                  |
+| `DYNAMO_BASE_SMTP_FROM`                       | -             | SMTP From address (required for `smtp`)                                                                 |
+| `DYNAMO_BASE_SMTP_TLS`                        | `true`        | use STARTTLS, or implicit TLS on port 465                                                               |
+| `DYNAMO_BASE_SMTP_TIMEOUT_SECONDS`            | `15`          | SMTP dial and I/O timeout                                                                               |
+| `DYNAMO_BASE_SES_FROM`                        | -             | verified SES sender address (required for `ses`)                                                        |
+| `DYNAMO_BASE_SES_ENDPOINT`                    | -             | custom SES endpoint                                                                                     |
+| `DYNAMO_BASE_APP_NAME`                        | `DynamoBase`  | app name in account email templates                                                                     |
+| `DYNAMO_BASE_APP_URL`                         | `http://127.0.0.1:8090` | app base URL for account email links                                                           |
+| `DYNAMO_BASE_MAIL_TEMPLATE_DIR`               | empty         | optional directory overriding embedded account email templates                                          |
+| `DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS`          | `259200`      | account token lifetime in seconds (3 days)                                                              |
+| `DYNAMO_BASE_AUTH_COOLDOWN_SECONDS`           | `60`          | resend cooldown per email/record and flow                                                               |
+| `DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE`      | `20`          | auth email request attempts per IP per minute                                                           |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
 Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table

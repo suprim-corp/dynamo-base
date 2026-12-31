@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
@@ -64,6 +66,12 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-with-password", s.handleAuthWithPassword)
 	s.mux.HandleFunc("POST /api/collections/{collection}/auth-refresh", s.handleAuthRefresh)
+	s.mux.HandleFunc("POST /api/collections/{collection}/request-verification", s.handleRequestVerification)
+	s.mux.HandleFunc("POST /api/collections/{collection}/confirm-verification", s.handleConfirmVerification)
+	s.mux.HandleFunc("POST /api/collections/{collection}/request-password-reset", s.handleRequestPasswordReset)
+	s.mux.HandleFunc("POST /api/collections/{collection}/confirm-password-reset", s.handleConfirmPasswordReset)
+	s.mux.HandleFunc("POST /api/collections/{collection}/request-email-change", s.handleRequestEmailChange)
+	s.mux.HandleFunc("POST /api/collections/{collection}/confirm-email-change", s.handleConfirmEmailChange)
 
 	s.mux.HandleFunc("GET /api/realtime", s.handleRealtimeConnect)
 	s.mux.HandleFunc("POST /api/realtime", s.handleRealtimeSubscribe)
@@ -120,7 +128,29 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 		return
 	}
 
+	var rl *core.RateLimitError
+	if errors.As(err, &rl) {
+		seconds := int(math.Ceil(rl.RetryAfter.Seconds()))
+		if seconds < 1 {
+			seconds = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeError(w, http.StatusTooManyRequests, "Too many requests.", nil)
+		return
+	}
+
 	switch {
+	case errors.Is(err, core.ErrInvalidToken):
+		writeError(w, http.StatusBadRequest, "Failed to verify token.", map[string]any{
+			"token": map[string]any{
+				"code":    "validation_invalid_token",
+				"message": "Invalid or expired token.",
+			},
+		})
+	case errors.Is(err, core.ErrMailNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "Mail delivery is not configured.", nil)
+	case errors.Is(err, core.ErrMailDelivery):
+		writeError(w, http.StatusBadGateway, "Failed to send email.", nil)
 	case errors.Is(err, blobstore.ErrNotConfigured):
 		writeError(w, http.StatusServiceUnavailable, "File storage is not configured.", nil)
 	case errors.Is(err, blobstore.ErrNotFound):

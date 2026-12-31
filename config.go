@@ -5,8 +5,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
+	"github.com/suprim-corp/dynamo-base/internal/core"
 )
 
 func loadAPIConfig() (api.Config, error) {
@@ -16,6 +18,15 @@ func loadAPIConfig() (api.Config, error) {
 			origin = strings.TrimSpace(origin)
 			if origin != "" {
 				origins = append(origins, origin)
+			}
+		}
+	}
+	trustedProxies := make([]string, 0)
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TRUSTED_PROXIES")); raw != "" {
+		for _, proxy := range strings.Split(raw, ",") {
+			proxy = strings.TrimSpace(proxy)
+			if proxy != "" {
+				trustedProxies = append(trustedProxies, proxy)
 			}
 		}
 	}
@@ -52,5 +63,32 @@ func loadAPIConfig() (api.Config, error) {
 		AllowCredentials:   allowCredentials,
 		MaxBodyBytes:       maxBodyBytes,
 		MaxUploadBodyBytes: maxUploadBodyBytes,
+		TrustedProxies:     trustedProxies,
 	})
+}
+
+func loadAuthPolicy() (core.AuthPolicy, error) {
+	var policy core.AuthPolicy
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS")); raw != "" {
+		seconds, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seconds <= 0 {
+			return core.AuthPolicy{}, fmt.Errorf("invalid DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS %q: must be a positive integer", raw)
+		}
+		policy.TokenTTL = time.Duration(seconds) * time.Second
+	}
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_AUTH_COOLDOWN_SECONDS")); raw != "" {
+		seconds, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || seconds <= 0 {
+			return core.AuthPolicy{}, fmt.Errorf("invalid DYNAMO_BASE_AUTH_COOLDOWN_SECONDS %q: must be a positive integer", raw)
+		}
+		policy.RequestCooldown = time.Duration(seconds) * time.Second
+	}
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE")); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit <= 0 {
+			return core.AuthPolicy{}, fmt.Errorf("invalid DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE %q: must be a positive integer", raw)
+		}
+		policy.MaxRequestsPerMinute = limit
+	}
+	return policy, nil
 }

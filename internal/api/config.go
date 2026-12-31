@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 )
@@ -25,6 +26,9 @@ type Config struct {
 	// MaxUploadBodyBytes limits multipart record upload bodies. Zero uses
 	// DefaultMaxUploadBodyBytes.
 	MaxUploadBodyBytes int64
+	// TrustedProxies lists IP addresses or CIDR ranges whose X-Forwarded-For
+	// and X-Real-IP headers are honoured for client IP resolution.
+	TrustedProxies []string
 }
 
 // NormalizeConfig validates and normalizes API configuration.
@@ -69,7 +73,39 @@ func NormalizeConfig(cfg Config) (Config, error) {
 		}
 	}
 	cfg.AllowedOrigins = origins
+	proxies := make([]string, 0, len(cfg.TrustedProxies))
+	seenProxies := map[string]bool{}
+	for _, raw := range cfg.TrustedProxies {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		normalized, err := normalizeProxy(raw)
+		if err != nil {
+			return Config{}, err
+		}
+		if !seenProxies[normalized] {
+			seenProxies[normalized] = true
+			proxies = append(proxies, normalized)
+		}
+	}
+	cfg.TrustedProxies = proxies
 	return cfg, nil
+}
+
+func normalizeProxy(raw string) (string, error) {
+	if strings.Contains(raw, "/") {
+		_, network, err := net.ParseCIDR(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid trusted proxy %q: %w", raw, err)
+		}
+		return network.String(), nil
+	}
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		return "", fmt.Errorf("invalid trusted proxy %q", raw)
+	}
+	return ip.String(), nil
 }
 
 func normalizeOrigin(raw string) (string, error) {

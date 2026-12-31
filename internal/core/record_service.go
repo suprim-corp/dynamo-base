@@ -114,6 +114,7 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 		}
 		if err == nil {
 			a.deleteRecordFiles(ctx, col, existing)
+			a.deleteAuthTokensForRecord(ctx, col, strVal(existing, "id"))
 			if collectionIsAuth(col) {
 				a.realtime.syncAuthRecord(col, "delete", existing)
 			}
