@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -38,9 +37,12 @@ func NewWithConfig(app *core.App, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if app != nil {
+		app.SetHTTPDefaults(normalized.AllowedOrigins, normalized.AllowCredentials, normalized.MaxBodyBytes, normalized.MaxUploadBodyBytes)
+	}
 	s := &Server{app: app, mux: http.NewServeMux(), cfg: normalized}
 	s.routes()
-	s.handler = securityHeadersMiddleware(corsMiddleware(normalized, bodyLimitMiddleware(normalized, s.mux)))
+	s.handler = s.requestLogMiddleware(securityHeadersMiddleware(s.corsMiddleware(s.bodyLimitMiddleware(s.mux))))
 	return s, nil
 }
 
@@ -50,6 +52,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
+	s.mux.HandleFunc("PATCH /api/settings", s.handleSettingsUpdate)
+	s.mux.HandleFunc("GET /api/logs", s.handleLogsList)
+	s.mux.HandleFunc("GET /api/backups", s.handleBackupsGet)
 
 	s.mux.HandleFunc("GET /api/collections", s.handleCollectionsList)
 	s.mux.HandleFunc("POST /api/collections", s.handleCollectionCreate)
@@ -200,7 +206,6 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 			"identity": fieldError("Failed to authenticate."),
 		})
 	default:
-		log.Printf("[error] %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "Something went wrong while processing your request.", nil)
 	}
 }

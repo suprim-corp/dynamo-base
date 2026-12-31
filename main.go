@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -62,6 +63,13 @@ Environment:
   DYNAMO_BASE_AUTH_PEPPER              base64 or hex 32-byte key HMAC-ing OTP codes at rest
   DYNAMO_BASE_TOTP_KEY                 base64 or hex 32-byte key encrypting TOTP secrets at rest
   DYNAMO_BASE_OAUTH2_REDIRECT_URLS     comma-separated exact OAuth2 redirect URL allowlist
+  DYNAMO_BASE_LOGS_ENABLED              enable DynamoDB persistence of structured request logs (default true)
+  DYNAMO_BASE_LOG_RETENTION_DAYS        log TTL retention in days, 1-365 (default 30)
+  DYNAMO_BASE_CORS_ORIGINS              comma-separated CORS origin allowlist
+  DYNAMO_BASE_CORS_ALLOW_CREDENTIALS    allow credentialed CORS requests (default false)
+  DYNAMO_BASE_MAX_BODY_BYTES            maximum JSON request body bytes (default 4194304)
+  DYNAMO_BASE_MAX_UPLOAD_BYTES          maximum multipart upload request bytes (default 67108864)
+  DYNAMO_BASE_TRUSTED_PROXIES           comma-separated proxy IPs or CIDRs
 `
 
 func main() {
@@ -109,6 +117,9 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
+	apiCfg.Logger = logger
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -133,6 +144,11 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
+	logsEnabled, logRetentionDays, err := loadLogDefaults()
+	if err != nil {
+		return err
+	}
+	app.SetLogDefaults(logsEnabled, logRetentionDays)
 	authPepper, err := loadAuthPepper()
 	if err != nil {
 		return err

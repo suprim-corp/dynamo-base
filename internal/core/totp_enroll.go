@@ -98,7 +98,7 @@ func (a *App) EnrollTOTP(ctx context.Context, col map[string]any, actor *Actor, 
 	if err := a.st.PutAuthToken(ctx, cid, rid, authTokenTypeTOTPPending, item); err != nil {
 		return "", "", err
 	}
-	issuer := a.appName
+	issuer, _ := a.runtimeAppInfo()
 	if strings.TrimSpace(issuer) == "" {
 		issuer = defaultAppName
 	}

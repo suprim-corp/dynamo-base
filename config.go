@@ -100,6 +100,26 @@ func loadAuthPolicy() (core.AuthPolicy, error) {
 	return policy, nil
 }
 
+func loadLogDefaults() (bool, int, error) {
+	enabled := true
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_LOGS_ENABLED")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return false, 0, fmt.Errorf("invalid DYNAMO_BASE_LOGS_ENABLED %q: %w", raw, err)
+		}
+		enabled = parsed
+	}
+	retention := 30
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_LOG_RETENTION_DAYS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 365 {
+			return false, 0, fmt.Errorf("invalid DYNAMO_BASE_LOG_RETENTION_DAYS %q: must be between 1 and 365", raw)
+		}
+		retention = parsed
+	}
+	return enabled, retention, nil
+}
+
 func loadTOTPKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))
 	if raw == "" {

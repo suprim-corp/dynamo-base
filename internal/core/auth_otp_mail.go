@@ -12,10 +12,11 @@ func (a *App) renderOTPEmail(col, rec map[string]any, otpID, code string, expire
 	if templates == nil {
 		templates = mailer.DefaultTemplates()
 	}
+	appName, appURL := a.runtimeAppInfo()
 	data := mailer.TemplateData{
 		App: mailer.AppInfo{
-			Name: a.appName,
-			URL:  a.appURL,
+			Name: appName,
+			URL:  appURL,
 		},
 		Collection: mailer.CollectionInfo{
 			ID:   collectionID(col),

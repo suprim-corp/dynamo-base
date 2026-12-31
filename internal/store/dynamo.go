@@ -169,7 +169,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		TableName: aws.String(d.table),
 	})
 	if err == nil {
-		return d.ensureStream(ctx)
+		return d.ensureTableCapabilities(ctx)
 	}
 	var notFound *types.ResourceNotFoundException
 	if !errors.As(err, &notFound) {
@@ -221,7 +221,7 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 			TableName: aws.String(d.table),
 		})
 		if derr == nil && out.Table != nil && out.Table.TableStatus == types.TableStatusActive {
-			return d.ensureStream(ctx)
+			return d.ensureTableCapabilities(ctx)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("table %q did not become active in time", d.table)
@@ -232,6 +232,16 @@ func (d *Dynamo) EnsureTable(ctx context.Context) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+func (d *Dynamo) ensureTableCapabilities(ctx context.Context) error {
+	if err := d.ensureStream(ctx); err != nil {
+		return err
+	}
+	if err := d.ensureTTL(ctx); err != nil {
+		return err
+	}
+	return d.ensurePITR(ctx)
 }
 
 func collectionPK(id string) string       { return "collection#" + id }

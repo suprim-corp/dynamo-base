@@ -47,15 +47,26 @@ func (e *RateLimitError) Error() string { return "too many requests" }
 // SetAuthPolicy replaces the auth flow policy. Zero values fall back to the
 // built-in defaults.
 func (a *App) SetAuthPolicy(policy AuthPolicy) {
+	policy = normalizedAuthPolicyValue(policy)
 	a.authMu.Lock()
-	defer a.authMu.Unlock()
 	a.authPolicy = policy
 	a.authRate = map[string][]time.Time{}
 	a.authCooldown = map[string]time.Time{}
+	a.authMu.Unlock()
+
+	a.settingsMu.Lock()
+	a.settingsDefaults.Auth = SettingsAuth{
+		TokenTTLSeconds:      int64(policy.TokenTTL / time.Second),
+		CooldownSeconds:      int64(policy.RequestCooldown / time.Second),
+		RateLimitPerMinute:   policy.MaxRequestsPerMinute,
+		MaxChallengeAttempts: policy.MaxChallengeAttempts,
+	}
+	a.settingsCache = nil
+	a.settingsApplied = nil
+	a.settingsMu.Unlock()
 }
 
-func (a *App) normalizedAuthPolicy() AuthPolicy {
-	p := a.authPolicy
+func normalizedAuthPolicyValue(p AuthPolicy) AuthPolicy {
 	if p.TokenTTL <= 0 {
 		p.TokenTTL = defaultAuthTokenTTL
 	}
@@ -73,13 +84,23 @@ func (a *App) normalizedAuthPolicy() AuthPolicy {
 	return p
 }
 
+func (a *App) normalizedAuthPolicy() AuthPolicy {
+	a.authMu.Lock()
+	p := a.authPolicy
+	a.authMu.Unlock()
+	return normalizedAuthPolicyValue(p)
+}
+
 func (a *App) maxChallengeAttempts() int {
 	return a.normalizedAuthPolicy().MaxChallengeAttempts
 }
 
 func (a *App) authNow() time.Time {
-	if a.authPolicy.Now != nil {
-		return a.authPolicy.Now().UTC()
+	a.authMu.Lock()
+	now := a.authPolicy.Now
+	a.authMu.Unlock()
+	if now != nil {
+		return now().UTC()
 	}
 	return time.Now().UTC()
 }

@@ -66,10 +66,11 @@ func (a *App) renderAuthEmail(kind mailer.Kind, col, rec map[string]any, email, 
 	case mailer.KindEmailChange:
 		actionPath = actionPathEmailChange
 	}
+	appName, appURL := a.runtimeAppInfo()
 	data := mailer.TemplateData{
 		App: mailer.AppInfo{
-			Name: a.appName,
-			URL:  a.appURL,
+			Name: appName,
+			URL:  appURL,
 		},
 		Collection: mailer.CollectionInfo{
 			ID:   collectionID(col),
@@ -80,7 +81,7 @@ func (a *App) renderAuthEmail(kind mailer.Kind, col, rec map[string]any, email, 
 		Email:     email,
 		NewEmail:  newEmail,
 		Token:     token,
-		ActionURL: actionURL(a.appURL, actionPath, token),
+		ActionURL: actionURL(appURL, actionPath, token),
 		ExpiresAt: expires.UTC().Format(time.RFC3339),
 	}
 	return templates.Render(kind, data)

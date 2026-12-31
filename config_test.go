@@ -107,6 +107,30 @@ func TestLoadTOTPKey(t *testing.T) {
 	}
 }
 
+func TestLoadLogDefaults(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_LOGS_ENABLED", "")
+	t.Setenv("DYNAMO_BASE_LOG_RETENTION_DAYS", "")
+	enabled, retention, err := loadLogDefaults()
+	if err != nil || !enabled || retention != 30 {
+		t.Fatalf("default logs = %v %d %v", enabled, retention, err)
+	}
+	t.Setenv("DYNAMO_BASE_LOGS_ENABLED", "false")
+	t.Setenv("DYNAMO_BASE_LOG_RETENTION_DAYS", "7")
+	enabled, retention, err = loadLogDefaults()
+	if err != nil || enabled || retention != 7 {
+		t.Fatalf("configured logs = %v %d %v", enabled, retention, err)
+	}
+	t.Setenv("DYNAMO_BASE_LOGS_ENABLED", "maybe")
+	if _, _, err := loadLogDefaults(); err == nil {
+		t.Fatal("expected invalid enabled error")
+	}
+	t.Setenv("DYNAMO_BASE_LOGS_ENABLED", "true")
+	t.Setenv("DYNAMO_BASE_LOG_RETENTION_DAYS", "0")
+	if _, _, err := loadLogDefaults(); err == nil {
+		t.Fatal("expected invalid retention error")
+	}
+}
+
 func TestLoadAPIConfigRejectsInvalidValues(t *testing.T) {
 	tests := []struct {
 		name string
