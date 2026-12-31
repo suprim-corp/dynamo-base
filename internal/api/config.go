@@ -2,6 +2,8 @@ package api
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -29,6 +31,8 @@ type Config struct {
 	// TrustedProxies lists IP addresses or CIDR ranges whose X-Forwarded-For
 	// and X-Real-IP headers are honoured for client IP resolution.
 	TrustedProxies []string
+	// Logger receives structured request logs. Nil discards them.
+	Logger *slog.Logger
 }
 
 // NormalizeConfig validates and normalizes API configuration.
@@ -90,6 +94,9 @@ func NormalizeConfig(cfg Config) (Config, error) {
 		}
 	}
 	cfg.TrustedProxies = proxies
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
+	}
 	return cfg, nil
 }
 

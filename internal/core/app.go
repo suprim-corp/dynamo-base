@@ -99,21 +99,27 @@ func (a *Actor) AuthMap() map[string]any {
 
 // App is the service layer shared by HTTP handlers and the CLI.
 type App struct {
-	st               store.Store
-	blobs            blobstore.Store
-	realtime         *RealtimeBroker
-	mail             mailer.Mailer
-	mailTemplates    *mailer.Templates
-	appName          string
-	appURL           string
-	appURLConfigured bool
-	authPolicy       AuthPolicy
-	authMu           sync.Mutex
-	authRate         map[string][]time.Time
-	authCooldown     map[string]time.Time
-	totpKey          []byte
-	otpPepper        []byte
-	otpGenerator     func(int) string
+	st                      store.Store
+	blobs                   blobstore.Store
+	realtime                *RealtimeBroker
+	mail                    mailer.Mailer
+	mailTemplates           *mailer.Templates
+	appName                 string
+	appURL                  string
+	appURLConfigured        bool
+	appURLDefaultConfigured bool
+	authPolicy              AuthPolicy
+	authMu                  sync.Mutex
+	authRate                map[string][]time.Time
+	authCooldown            map[string]time.Time
+	settingsMu              sync.Mutex
+	settingsDefaults        Settings
+	settingsCache           *Settings
+	settingsCacheExpires    time.Time
+	settingsApplied         *Settings
+	totpKey                 []byte
+	otpPepper               []byte
+	otpGenerator            func(int) string
 
 	oauth2SecretResolver func(string) string
 	oauth2RedirectURLs   []string
@@ -130,6 +136,7 @@ func New(st store.Store) *App {
 		appURL:           defaultAppURL,
 		authRate:         map[string][]time.Time{},
 		authCooldown:     map[string]time.Time{},
+		settingsDefaults: defaultSettings(),
 		oauth2HTTPClient: &http.Client{Timeout: 10 * time.Second},
 	}
 }
@@ -159,10 +166,24 @@ func (a *App) SetOAuth2HTTPClient(client *http.Client) {
 }
 
 // AppURL returns the configured public application base URL.
-func (a *App) AppURL() string { return a.appURL }
+func (a *App) AppURL() string {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return a.appURL
+}
 
 // AppURLConfigured reports whether SetAppInfo received a non-empty app URL.
-func (a *App) AppURLConfigured() bool { return a.appURLConfigured }
+func (a *App) AppURLConfigured() bool {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return a.appURLConfigured
+}
+
+func (a *App) runtimeAppInfo() (string, string) {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return a.appName, a.appURL
+}
 
 // CheckAuthRate applies the configured per-IP auth request rate limit.
 func (a *App) CheckAuthRate(scope, clientIP string) error {
@@ -224,13 +245,20 @@ func (a *App) SetMailTemplates(t *mailer.Templates) {
 
 // SetAppInfo configures the app name and base URL exposed to templates.
 func (a *App) SetAppInfo(name, appURL string) {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	if name != "" {
 		a.appName = name
+		a.settingsDefaults.Meta.AppName = name
 	}
 	if appURL != "" {
 		a.appURL = appURL
 		a.appURLConfigured = true
+		a.appURLDefaultConfigured = true
+		a.settingsDefaults.Meta.AppURL = appURL
 	}
+	a.settingsCache = nil
+	a.settingsApplied = nil
 }
 
 // ListResult is the PocketBase search response shape.

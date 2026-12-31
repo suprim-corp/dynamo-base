@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"mime"
 	"net/http"
@@ -44,12 +45,29 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func bodyLimitMiddleware(cfg Config, next http.Handler) http.Handler {
+func (s *Server) runtimeHTTPConfig(ctx context.Context) Config {
+	cfg := s.cfg
+	if s.app == nil {
+		return cfg
+	}
+	settings, err := s.app.GetSettings(ctx)
+	if err != nil {
+		return cfg
+	}
+	cfg.AllowedOrigins = settings.CORS.AllowedOrigins
+	cfg.AllowCredentials = settings.CORS.AllowCredentials
+	cfg.MaxBodyBytes = settings.Limits.MaxBodyBytes
+	cfg.MaxUploadBodyBytes = settings.Limits.MaxUploadBodyBytes
+	return cfg
+}
+
+func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
+		cfg := s.runtimeHTTPConfig(r.Context())
 		limit := cfg.MaxBodyBytes
 		multipartUpload := isRecordUploadRequest(r)
 		if multipartUpload {
@@ -102,8 +120,9 @@ func isRecordUploadRequest(r *http.Request) bool {
 	return len(parts) == 4 || len(parts) == 5
 }
 
-func corsMiddleware(cfg Config, next http.Handler) http.Handler {
+func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cfg := s.runtimeHTTPConfig(r.Context())
 		addVary(w.Header(), "Origin")
 		origin := r.Header.Get("Origin")
 		if origin == "" {

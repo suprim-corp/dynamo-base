@@ -13,7 +13,9 @@
         "dynamodb:Query",
         "dynamodb:Scan",
         "dynamodb:BatchGetItem",
-        "dynamodb:BatchWriteItem"
+        "dynamodb:BatchWriteItem",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:UpdateTimeToLive"
       ],
       "Resource": [
         "arn:aws:dynamodb:*:*:table/dynamo_base*",
@@ -34,6 +36,26 @@
         "arn:aws:dynamodb:*:*:table/dynamo_base*/stream/*",
         "arn:aws:dynamodb:*:*:table/dbstg*/stream/*"
       ]
+    },
+    {
+      "Sid": "DynamoDBRuntimeBackupMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:UpdateContinuousBackups"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/dynamo_base*",
+        "arn:aws:dynamodb:*:*:table/dbstg*"
+      ]
+    },
+    {
+      "Sid": "DynamoDBRuntimeListBackups",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:ListBackups"
+      ],
+      "Resource": "*"
     }
   ]
 }

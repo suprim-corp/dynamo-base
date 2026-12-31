@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var (
@@ -91,6 +92,14 @@ type CandidateBatch struct {
 type Store interface {
 	EnsureTable(ctx context.Context) error
 
+	GetSettings(ctx context.Context) (map[string]any, error)
+	GetSettingsWithRev(ctx context.Context) (map[string]any, string, error)
+	PutSettings(ctx context.Context, settings map[string]any) error
+	PutSettingsWithLog(ctx context.Context, settings, entry map[string]any, created, expires time.Time, expectedRev string) error
+	PutLog(ctx context.Context, entry map[string]any, created, expires time.Time) error
+	QueryLogs(ctx context.Context, query LogQuery) (LogPage, error)
+	GetBackupStatus(ctx context.Context) (BackupStatus, error)
+
 	CreateCollection(ctx context.Context, col map[string]any) error
 	GetCollection(ctx context.Context, idOrName string) (map[string]any, error)
 	PutCollection(ctx context.Context, col map[string]any, oldName string) error
@@ -126,4 +135,43 @@ type Store interface {
 	ValidateIndexes(ctx context.Context, collectionID string, fields []IndexField) error
 	RebuildIndexes(ctx context.Context, collectionID, generation string, fields []IndexField) (int, error)
 	DeleteIndexGenerationsExcept(ctx context.Context, collectionID, keepGeneration string) error
+}
+
+// LogQuery selects structured operational log entries.
+type LogQuery struct {
+	From   time.Time
+	To     time.Time
+	Level  string
+	Limit  int
+	Cursor string
+}
+
+// LogPage is one bounded page of descending log entries.
+type LogPage struct {
+	Items      []map[string]any `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+// BackupSummary describes one on-demand DynamoDB backup.
+type BackupSummary struct {
+	ARN       string     `json:"arn"`
+	Name      string     `json:"name"`
+	Status    string     `json:"status"`
+	Type      string     `json:"type"`
+	CreatedAt time.Time  `json:"createdAt"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	SizeBytes int64      `json:"sizeBytes"`
+}
+
+// BackupStatus is live point-in-time recovery and on-demand backup metadata.
+type BackupStatus struct {
+	Table              string          `json:"table"`
+	Supported          bool            `json:"supported"`
+	Message            string          `json:"message,omitempty"`
+	PITREnabled        bool            `json:"pitrEnabled"`
+	PITRStatus         string          `json:"pitrStatus,omitempty"`
+	EarliestRestorable *time.Time      `json:"earliestRestorableTime,omitempty"`
+	LatestRestorable   *time.Time      `json:"latestRestorableTime,omitempty"`
+	Backups            []BackupSummary `json:"backups"`
+	RestoreGuidance    string          `json:"restoreGuidance"`
 }

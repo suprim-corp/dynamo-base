@@ -77,13 +77,17 @@ run prefix.
 
 - [`docs/staging-iam-runtime-policy.json`](staging-iam-runtime-policy.json):
   data-plane actions (`GetItem`, `PutItem`, `DeleteItem`, `ConditionCheckItem`,
-  `Query`, `Scan`, `BatchGetItem`, `BatchWriteItem`, `DescribeTable`) and
+  `Query`, `Scan`, `BatchGetItem`, `BatchWriteItem`, `DescribeTable`), TTL and
+  PITR setup/metadata (`DescribeTimeToLive`, `UpdateTimeToLive`,
+  `DescribeContinuousBackups`, `UpdateContinuousBackups`, `ListBackups`) and
   Streams (`DescribeStream`, `GetShardIterator`, `GetRecords`). DynamoDB
   transactions are authorized by the per-item actions (`PutItem`, `DeleteItem`,
   `ConditionCheckItem`), not a `TransactWriteItems` IAM action. This is the
   runtime role once the table and stream exist. It intentionally omits
   `CreateTable`, `UpdateTable` and `DeleteTable`; add them only to the
   provisioning role that creates the table or normalizes the stream view type.
+  If your IaC enables TTL and PITR out of band, the runtime role only needs the
+  `DescribeTimeToLive`, `DescribeContinuousBackups` and `ListBackups` reads.
 - [`docs/staging-iam-policy.json`](staging-iam-policy.json): staging operator
   policy adding table lifecycle, backup/PITR restore, CloudWatch alarms and
   account-level listing (`ListTables`, `ListBackups`, which require resource
@@ -108,14 +112,17 @@ aws iam simulate-custom-policy \
   --action-names dynamodb:GetItem dynamodb:PutItem dynamodb:DeleteItem \
     dynamodb:ConditionCheckItem dynamodb:Query dynamodb:Scan \
     dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:DescribeTable \
+    dynamodb:DescribeTimeToLive dynamodb:UpdateTimeToLive \
+    dynamodb:DescribeContinuousBackups dynamodb:UpdateContinuousBackups \
     dynamodb:UpdateTable dynamodb:CreateTable dynamodb:DeleteTable \
   --resource-arns arn:aws:dynamodb:us-east-1:000000000000:table/dynamo_base_stg \
   --query 'EvaluationResults[].{action:EvalActionName,decision:EvalDecision}' --output table
 ```
 
 The simulator must be called separately for table actions, Streams actions
-with a stream ARN, and CloudWatch actions with `--resource-arns '*'`; mixing
-services or resource types in one simulation returns `InvalidInput`. Include
+with a stream ARN, `dynamodb:ListBackups` and CloudWatch actions with
+`--resource-arns '*'`; mixing services or resource types in one simulation
+returns `InvalidInput`. Include
 the transaction sub-actions (`DeleteItem`, `ConditionCheckItem`) so the check
 would catch a policy that only names non-existent transaction action aliases.
 

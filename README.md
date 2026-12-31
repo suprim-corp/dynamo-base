@@ -298,6 +298,9 @@ The HTTP server applies a small middleware chain to every request:
 | Method           | Path                                               | Notes                                                         |
 |------------------|----------------------------------------------------|---------------------------------------------------------------|
 | GET              | `/api/health`                                      | health check                                                  |
+| GET/PATCH        | `/api/settings`                                    | superuser only; non-secret runtime settings and overrides     |
+| GET              | `/api/logs`                                        | superuser only; structured request/error logs, filters and cursor pagination |
+| GET              | `/api/backups`                                     | superuser only; live PITR and on-demand backup metadata       |
 | GET/POST         | `/api/collections`                                 | superuser only, supports `filter`/`sort`/`page`/`perPage`     |
 | GET/PATCH/DELETE | `/api/collections/{idOrName}`                      | superuser only; rename updates alias                          |
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
@@ -578,6 +581,62 @@ Auth collections can enable OAuth2 providers with the `oauth2` option:
   `email_verified` truthy; GitHub uses `/user` plus the primary verified entry
   from `/user/emails`. OIDC `email_verified` accepts boolean or string values.
 
+## Operational APIs
+
+- `GET /api/settings` returns effective non-secret runtime settings: `meta`
+  (`appName`, `appURL`), `cors` (`allowedOrigins`, `allowCredentials`), `limits`
+  (`maxBodyBytes`, `maxUploadBodyBytes`), `logs` (`enabled`, `retentionDays`),
+  `auth` (TTL, cooldown, rate limit and challenge attempts) and read-only
+  `services` flags for mailer, file storage, OTP and TOTP configuration.
+- `PATCH /api/settings` is superuser-only and accepts partial nested objects.
+  Unknown fields, read-only `services` and secret-like fields such as
+  `clientSecret`, `password` or `credential` are rejected with validation
+  errors; secret values must stay in environment variables. Invalid values
+  (including wildcard CORS with credentials, zero limits or auth values, and
+  non-positive retention) are rejected atomically.
+- Environment variables seed defaults; only fields different from defaults are
+  persisted as a single DynamoDB settings item with a revision attribute.
+  Updates use a transactional settings+audit write with a revision condition
+  (CAS) and retry disjoint concurrent updates; conflicting updates return
+  `409`. Invalid persisted overrides caused by changed env defaults are ignored
+  safely so runtime CORS never uses wildcard plus credentials, and a later
+  PATCH rewrites the stored item. Updates apply immediately to CORS preflight,
+  request body limits, logging, app email/TOTP metadata and auth policy, and
+  other instances reload them after the 5-second cache TTL.
+- Structured request logs are emitted as JSON slog lines and queued to a
+  bounded 256-entry asynchronous worker drained on `Server.Close()`/shutdown
+  with a 3-second total drain budget; a full queue drops the log with a warning
+  instead of blocking responses.
+  Items use sharded partitions `log#<UTC date>#<level>#<shard>` with TTL
+  attribute `expiresAt`. Request logs contain method, path (no query string),
+  status, duration, client IP, request id and a sanitized 500 cause; authorization
+  headers, cookies, request bodies and query strings are never logged.
+  `/api/health` and `/api/logs` requests are not persisted to avoid noise and
+  self-recursion. `DYNAMO_BASE_LOGS_ENABLED=false` stops regular request logs;
+  settings audit entries are still written. Retention is bounded by
+  `logs.retentionDays` (1-365, default 30) through DynamoDB TTL.
+- `GET /api/logs` supports `level` (`debug`, `info`, `warn`, `error`), `from`,
+  `to` (RFC3339, default last 7 days, maximum span 90 days), `limit` (1-200,
+  default 50) and opaque `cursor` pagination, newest first. Level filtering is
+  part of the partition key; a request performs at most 64 DynamoDB stream
+  queries across day/level/shard partitions, returns a partial page with a
+  valid continuation cursor when that budget is reached, and uses a bounded
+  batch per stream.
+- `GET /api/backups` returns live `DescribeContinuousBackups` and paginated
+  `ListBackups` metadata: PITR status, earliest/latest restorable timestamps and
+  all on-demand backup summaries. On DynamoDB Local these AWS APIs are
+  unavailable and the response reports `supported: false` with an explanatory
+  message. The app enables PITR and log TTL during table setup; transitional
+  TTL states wait up to one hour, transient PITR post-create errors retry, and
+  `AccessDenied` for runtime roles is logged and skipped instead of blocking
+  startup. Use `dynamodb:UpdateContinuousBackups`,
+  `dynamodb:DescribeContinuousBackups`, `dynamodb:UpdateTimeToLive`,
+  `dynamodb:DescribeTimeToLive` and `dynamodb:ListBackups` permissions for the
+  runtime role when it owns table initialization. Restore is performed with
+  AWS DynamoDB PITR or on-demand backups into a new table, validated, then
+  selected with `DYNAMO_BASE_TABLE`; in-app export/restore is intentionally not
+  implemented.
+
 ## Known limitations and next steps
 
 These are deliberate for the first version and are the places to optimize next:
@@ -643,10 +702,16 @@ These are deliberate for the first version and are the places to optimize next:
   enrollment replaces any previous pending enrollment. TOTP is an additional
   second factor; the collection MFA option still requires password + OTP as the
   two built-in methods.
+- **Operational settings/logs/backups:** settings store only non-secret
+  overrides (secrets stay in environment variables); settings changes are cached
+  for up to 5 seconds per instance. Request logs use a bounded async queue
+  (dropping on overflow) and are bounded by DynamoDB TTL (TTL deletion is
+  asynchronous); log queries cap DynamoDB work per request and page via cursor.
+  Backups expose metadata only; restore and export remain AWS-side operations.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
-  JS/Go hooks, settings, logs, backups,
-  cron, view collections, serving the PocketBase admin UI, and a Lambda adapter.
+  JS/Go hooks, cron, view collections, serving the PocketBase admin UI, and a
+  Lambda adapter.
 - **OAuth2 limitations:** `userInfoURL` is required (id_token-only OIDC/JWKS
   validation is not implemented), avatar URLs mapped to file fields are not
   downloaded, and provider client secrets must resolve from environment
@@ -669,6 +734,8 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_TRUSTED_PROXIES`                 | empty         | comma-separated proxy IPs/CIDRs allowed to supply `X-Forwarded-For`/`X-Real-IP` for client IP limits   |
 | `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum JSON request body size in bytes; larger requests get `413`                                      |
 | `DYNAMO_BASE_MAX_UPLOAD_BYTES`                | `67108864`    | maximum multipart record upload body size in bytes; larger requests get `413`                           |
+| `DYNAMO_BASE_LOGS_ENABLED`                    | `true`        | enable DynamoDB persistence of structured request logs                                                     |
+| `DYNAMO_BASE_LOG_RETENTION_DAYS`              | `30`          | log TTL retention in days (1-365)                                                                           |
 | `DYNAMO_BASE_FILES_BUCKET`                    | empty         | private S3 bucket for record files; empty disables uploads with `503`                                   |
 | `DYNAMO_BASE_FILES_ENDPOINT`                  | -             | custom S3 endpoint for MinIO/LocalStack; uses path-style addressing                                     |
 | `DYNAMO_BASE_MAILER`                          | `disabled`    | account mail driver: `disabled`, `smtp` or `ses`                                                        |
@@ -693,12 +760,18 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_OAUTH2_REDIRECT_URLS`            | empty         | comma-separated exact OAuth2 redirect URL allowlist; empty allows request/AppURL origin + `/api/oauth2-redirect` |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB
-Streams with `NEW_AND_OLD_IMAGES`) when it does not exist, and an existing table
-without the stream gets it enabled on startup. An existing stream with another
+Streams with `NEW_AND_OLD_IMAGES`, TTL on `expiresAt` for operational logs) when
+it does not exist, and an existing table without the stream gets it enabled on
+startup. On real AWS the service also enables point-in-time recovery during
+setup; DynamoDB Local does not implement backup APIs and reports that
+capability as unsupported from `/api/backups`. An existing stream with another
 view type is disabled and re-enabled with `NEW_AND_OLD_IMAGES`. Enabling it
 needs `dynamodb:UpdateTable` once; the consumer needs
 `dynamodb:DescribeStream`, `dynamodb:GetShardIterator` and
-`dynamodb:GetRecords`.
+`dynamodb:GetRecords`. TTL/PITR setup needs the corresponding
+`DescribeTimeToLive`, `UpdateTimeToLive`, `DescribeContinuousBackups`,
+`UpdateContinuousBackups` and `ListBackups` permissions when the service owns
+table initialization.
 
 ## Quick start (DynamoDB Local)
 
