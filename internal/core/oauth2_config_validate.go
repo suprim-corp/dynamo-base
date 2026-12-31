@@ -17,6 +17,14 @@ func validateOAuth2Options(col map[string]any, verr *ValidationError) {
 		return
 	}
 	enabled := boolVal(cfgMap, "enabled")
+	if collectionName(col) == SuperusersCollection {
+		if enabled {
+			verr.add("oauth2.enabled", "OAuth2 is not supported for the superusers collection.")
+		}
+		if providers, ok := cfgMap["providers"].([]any); ok && len(providers) > 0 {
+			verr.add("oauth2.providers", "OAuth2 is not supported for the superusers collection.")
+		}
+	}
 	if mappedRaw, exists := cfgMap["mappedFields"]; exists && mappedRaw != nil {
 		mapped, ok := mappedRaw.(map[string]any)
 		if !ok {
@@ -34,12 +42,18 @@ func validateOAuth2Options(col map[string]any, verr *ValidationError) {
 
 	providersRaw, exists := cfgMap["providers"]
 	if !exists || providersRaw == nil {
+		if enabled {
+			verr.add("oauth2.providers", "At least one provider is required when OAuth2 is enabled.")
+		}
 		return
 	}
 	providers, ok := providersRaw.([]any)
 	if !ok {
 		verr.add("oauth2.providers", "Must be an array.")
 		return
+	}
+	if enabled && len(providers) == 0 {
+		verr.add("oauth2.providers", "At least one provider is required when OAuth2 is enabled.")
 	}
 	seen := map[string]bool{}
 	for i, rawProvider := range providers {

@@ -99,6 +99,44 @@ func TestOAuth2ValidationStateProviderFailureAndRateLimit(t *testing.T) {
 	}
 }
 
+func TestOAuth2SuperusersCollectionRejectsOAuth2(t *testing.T) {
+	env := oauth2TestEnv(t)
+	su := env.loginSuperuser()
+	mock := newMockOAuth2Provider(t)
+	status, updated := env.do("PATCH", "/api/collections/_superusers", su, map[string]any{
+		"oauth2": map[string]any{
+			"enabled": true,
+			"providers": []any{
+				mockProviderConfig(mock, "mock", "/oauth/userinfo"),
+			},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("patch superusers OAuth2 = %d %v", status, updated)
+	}
+	oauth2, _ := updated["oauth2"].(map[string]any)
+	if oauth2 == nil || oauth2["enabled"] != false {
+		t.Fatalf("superusers OAuth2 was not force-disabled: %v", updated["oauth2"])
+	}
+	if providers, _ := oauth2["providers"].([]any); len(providers) != 0 {
+		t.Fatalf("superusers OAuth2 providers were not cleared: %v", providers)
+	}
+	status, methods := env.do("GET", "/api/collections/_superusers/auth-methods", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("superusers auth-methods = %d %v", status, methods)
+	}
+	if methodsOAuth2, _ := methods["oauth2"].(map[string]any); methodsOAuth2["enabled"] != false {
+		t.Fatalf("superusers auth-methods advertised OAuth2: %v", methods["oauth2"])
+	}
+	status, out := env.do("POST", "/api/collections/_superusers/auth-with-oauth2", "", map[string]any{
+		"provider": "mock", "code": "any", "codeVerifier": strings.Repeat("a", 43),
+		"redirectURL": env.base + "/api/oauth2-redirect",
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("superusers auth-with-oauth2 = %d %v, want 403", status, out)
+	}
+}
+
 func TestOAuth2CreateRuleForbidsNewSignupButAllowsLinkedLogin(t *testing.T) {
 	env := oauth2TestEnv(t)
 	su := env.loginSuperuser()

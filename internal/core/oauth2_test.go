@@ -103,6 +103,57 @@ func TestOAuth2CollectionConfigValidationAndMerge(t *testing.T) {
 	}
 }
 
+func TestOAuth2SuperusersAndProviderValidation(t *testing.T) {
+	env := newEmailTestEnv(t, AuthPolicy{})
+	ctx := context.Background()
+	superusers := map[string]any{
+		"id": "pbc_0123456789", "name": SuperusersCollection, "type": "auth",
+		"oauth2": map[string]any{"enabled": true, "providers": []any{
+			map[string]any{"name": "google", "clientId": "id", "clientSecretEnv": "SECRET"},
+		}},
+	}
+	if cfg := oauth2ConfigFromCollection(superusers); cfg.Enabled || len(cfg.Providers) != 0 {
+		t.Fatalf("superusers OAuth2 config was not disabled: %+v", cfg)
+	}
+	if _, _, _, err := env.app.AuthWithOAuth2(ctx, superusers, OAuth2AuthRequest{Provider: "google", Code: "code"}, ""); err == nil {
+		t.Fatal("superusers OAuth2 login must be rejected")
+	} else {
+		var forbidden *ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("superusers OAuth2 login err = %v, want ForbiddenError", err)
+		}
+	}
+
+	_, err := env.app.CreateCollection(ctx, map[string]any{
+		"name": "oauth_empty", "type": "auth",
+		"oauth2": map[string]any{"enabled": true, "providers": []any{}},
+	})
+	assertValidationError(t, err, "oauth2.providers")
+
+	col, err := env.app.CreateCollection(ctx, map[string]any{
+		"name": "oauth_missing_secret", "type": "auth",
+		"oauth2": map[string]any{"enabled": true, "providers": []any{
+			map[string]any{
+				"name": "google", "clientId": "id", "clientSecretEnv": "UNSET_SECRET",
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateCollection missing secret: %v", err)
+	}
+	methods, err := env.app.CollectionAuthMethods(col)
+	if err != nil {
+		t.Fatalf("CollectionAuthMethods: %v", err)
+	}
+	oauth2, _ := methods["oauth2"].(map[string]any)
+	if oauth2["enabled"] != false {
+		t.Fatalf("auth-methods advertised unavailable OAuth2: %v", oauth2)
+	}
+	if providers, _ := oauth2["providers"].([]any); len(providers) != 0 {
+		t.Fatalf("auth-methods advertised unconfigured provider: %v", providers)
+	}
+}
+
 func TestDeleteRecordRemovesOAuth2Links(t *testing.T) {
 	env := newEmailTestEnv(t, AuthPolicy{})
 	ctx := context.Background()

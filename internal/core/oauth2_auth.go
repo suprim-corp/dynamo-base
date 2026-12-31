@@ -27,6 +27,9 @@ func (a *App) AuthWithOAuth2(ctx context.Context, col map[string]any, req OAuth2
 	if !collectionIsAuth(col) {
 		return "", nil, nil, ErrNotFound
 	}
+	if collectionName(col) == SuperusersCollection {
+		return "", nil, nil, &ForbiddenError{Message: "OAuth2 is not supported for the superusers collection."}
+	}
 	cfg := oauth2ConfigFromCollection(col)
 	if !cfg.Enabled {
 		return "", nil, nil, &ForbiddenError{Message: "The collection is not configured to allow OAuth2 authentication."}

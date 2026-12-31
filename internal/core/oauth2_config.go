@@ -46,10 +46,14 @@ func applyOAuth2Defaults(col map[string]any) {
 	if raw == nil {
 		return
 	}
+	if collectionName(col) == SuperusersCollection {
+		raw["enabled"] = false
+		raw["providers"] = []any{}
+	}
 	if _, exists := raw["enabled"]; !exists {
 		raw["enabled"] = false
 	}
-	if _, exists := raw["providers"]; !exists {
+	if raw["providers"] == nil {
 		raw["providers"] = []any{}
 	}
 	if providers, ok := raw["providers"].([]any); ok {
@@ -85,6 +89,9 @@ func oauth2Enabled(col map[string]any) bool {
 }
 
 func oauth2ConfigFromCollection(col map[string]any) oauth2Config {
+	if collectionName(col) == SuperusersCollection {
+		return oauth2Config{}
+	}
 	cfgMap, _ := col["oauth2"].(map[string]any)
 	cfg := oauth2Config{Enabled: boolVal(cfgMap, "enabled")}
 	if mapped, ok := cfgMap["mappedFields"].(map[string]any); ok {

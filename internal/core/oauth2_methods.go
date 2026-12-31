@@ -15,6 +15,9 @@ func (a *App) oauth2AuthMethods(col map[string]any) (map[string]any, []any) {
 		if providerCfg.ClientID == "" || providerCfg.AuthURL == "" || providerCfg.TokenURL == "" || providerCfg.UserInfoURL == "" {
 			continue
 		}
+		if a.oauth2ClientSecret(providerCfg.ClientSecretEnv) == "" {
+			continue
+		}
 		verifier := ""
 		challenge := ""
 		challengeMethod := ""
@@ -53,5 +56,6 @@ func (a *App) oauth2AuthMethods(col map[string]any) (map[string]any, []any) {
 		legacy = append(legacy, legacyInfo)
 	}
 	result["providers"] = providers
+	result["enabled"] = cfg.Enabled && len(providers) > 0
 	return result, legacy
 }

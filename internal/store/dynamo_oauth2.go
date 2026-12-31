@@ -223,21 +223,8 @@ func (d *Dynamo) DeleteOAuth2LinksForRecord(ctx context.Context, collectionID, r
 
 // DeleteOAuth2LinksForCollection removes every OAuth2 link in a collection.
 func (d *Dynamo) DeleteOAuth2LinksForCollection(ctx context.Context, collectionID string) error {
-	var keys []map[string]types.AttributeValue
 	prefixes := []string{oauth2LinkPrefix(collectionID), oauth2RecordPrefix(collectionID)}
-	err := d.scanPrefixes(ctx, prefixes, true, func(item map[string]types.AttributeValue) error {
-		pk := attrString(item, "pk")
-		sk := attrString(item, "sk")
-		if pk == "" || sk == "" {
-			return nil
-		}
-		keys = append(keys, map[string]types.AttributeValue{"pk": sAttr(pk), "sk": sAttr(sk)})
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return d.batchDeleteKeys(ctx, keys)
+	return d.deleteByScanPrefixes(ctx, prefixes)
 }
 
 func strValue(v any) string {
