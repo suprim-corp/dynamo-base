@@ -26,13 +26,16 @@ func (a *App) RequestVerification(ctx context.Context, col map[string]any, email
 	if err := a.checkAuthRate("request-verification", clientIP); err != nil {
 		return err
 	}
+	now := a.authNow()
+	cid := collectionID(col)
+	key := cooldownKey(cid, authTokenTypeVerification, strings.ToLower(email))
+	if a.authCooldownActive(key, now) {
+		return nil
+	}
 	rec, err := a.findAuthRecordByEmail(ctx, col, email)
 	if err != nil {
 		return err
 	}
-	now := a.authNow()
-	cid := collectionID(col)
-	key := cooldownKey(cid, authTokenTypeVerification, strings.ToLower(email))
 	if rec == nil {
 		_, _ = a.reserveAuthCooldown(ctx, cid, authTokenTypeVerification, key, "", now)
 		return nil
@@ -74,13 +77,16 @@ func (a *App) RequestPasswordReset(ctx context.Context, col map[string]any, emai
 	if !passwordAuthEnabled(col) {
 		return nil
 	}
+	now := a.authNow()
+	cid := collectionID(col)
+	key := cooldownKey(cid, authTokenTypePasswordReset, strings.ToLower(email))
+	if a.authCooldownActive(key, now) {
+		return nil
+	}
 	rec, err := a.findAuthRecordByEmail(ctx, col, email)
 	if err != nil {
 		return err
 	}
-	now := a.authNow()
-	cid := collectionID(col)
-	key := cooldownKey(cid, authTokenTypePasswordReset, strings.ToLower(email))
 	if rec == nil {
 		_, _ = a.reserveAuthCooldown(ctx, cid, authTokenTypePasswordReset, key, "", now)
 		return nil

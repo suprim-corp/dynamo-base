@@ -40,6 +40,30 @@ func (d *Dynamo) PutAuthToken(ctx context.Context, collectionID, recordID, token
 	return err
 }
 
+// PutAuthTokenIfAbsent stores token only when no token item exists for the
+// record and flow. It returns ErrConflict when another token already exists.
+func (d *Dynamo) PutAuthTokenIfAbsent(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error {
+	data, err := toAttr(token)
+	if err != nil {
+		return err
+	}
+	item := d.authTokenKey(collectionID, recordID, tokenType)
+	item["data"] = data
+	_, err = d.client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(d.table),
+		Item:                item,
+		ConditionExpression: aws.String("attribute_not_exists(pk)"),
+	})
+	if err != nil {
+		var condFailed *types.ConditionalCheckFailedException
+		if errors.As(err, &condFailed) {
+			return ErrConflict
+		}
+		return err
+	}
+	return nil
+}
+
 // GetAuthToken returns the active token item or ErrNotFound.
 func (d *Dynamo) GetAuthToken(ctx context.Context, collectionID, recordID, tokenType string) (map[string]any, error) {
 	out, err := d.client.GetItem(ctx, &dynamodb.GetItemInput{

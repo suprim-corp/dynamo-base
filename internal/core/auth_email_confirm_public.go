@@ -20,7 +20,7 @@ func (a *App) ConfirmVerification(ctx context.Context, col map[string]any, token
 	if err != nil {
 		return err
 	}
-	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, map[string]any{"verified": true}, tok, func() error {
+	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, map[string]any{"verified": true}, tok, func() (map[string]any, error) {
 		return a.consumeAuthToken(ctx, col, rid, authTokenTypeVerification, hash)
 	})
 	return err
@@ -46,7 +46,7 @@ func (a *App) ConfirmPasswordReset(ctx context.Context, col map[string]any, toke
 		return &ValidationError{Fields: map[string]string{"password": "Cannot be blank."}}
 	}
 	body := map[string]any{"password": password, "passwordConfirm": passwordConfirm}
-	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, body, tok, func() error {
+	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, body, tok, func() (map[string]any, error) {
 		return a.consumeAuthToken(ctx, col, rid, authTokenTypePasswordReset, hash)
 	})
 	return err
@@ -78,7 +78,7 @@ func (a *App) ConfirmEmailChange(ctx context.Context, col map[string]any, token,
 		return a.rejectAuthToken(ctx, col, rid, authTokenTypeEmailChange, hash)
 	}
 	body := map[string]any{"email": newEmail, "verified": true}
-	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, body, tok, func() error {
+	_, err = a.applyConfirmedAuthChange(ctx, col, rec, rev, body, tok, func() (map[string]any, error) {
 		return a.consumeAuthToken(ctx, col, rid, authTokenTypeEmailChange, hash)
 	})
 	return err

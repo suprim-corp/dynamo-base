@@ -19,7 +19,7 @@ func (s *Server) handleRequestVerification(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	email, _ := body["email"].(string)
-	err = s.app.RequestVerification(r.Context(), col, email, requestIP(r))
+	err = s.app.RequestVerification(r.Context(), col, email, s.clientIP(r))
 	if err != nil && !errors.Is(err, core.ErrMailDelivery) {
 		s.handleError(w, r, err, "An error occurred while validating the submitted data.")
 		return
@@ -41,7 +41,7 @@ func (s *Server) handleConfirmVerification(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	token, _ := body["token"].(string)
-	if err := s.app.ConfirmVerification(r.Context(), col, token, requestIP(r)); err != nil {
+	if err := s.app.ConfirmVerification(r.Context(), col, token, s.clientIP(r)); err != nil {
 		s.handleError(w, r, err, "Failed to confirm verification.")
 		return
 	}
@@ -59,7 +59,7 @@ func (s *Server) handleRequestPasswordReset(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	email, _ := body["email"].(string)
-	err = s.app.RequestPasswordReset(r.Context(), col, email, requestIP(r))
+	err = s.app.RequestPasswordReset(r.Context(), col, email, s.clientIP(r))
 	if err != nil && !errors.Is(err, core.ErrMailDelivery) {
 		s.handleError(w, r, err, "An error occurred while validating the submitted data.")
 		return
@@ -83,7 +83,7 @@ func (s *Server) handleConfirmPasswordReset(w http.ResponseWriter, r *http.Reque
 	token, _ := body["token"].(string)
 	password, _ := body["password"].(string)
 	passwordConfirm, _ := body["passwordConfirm"].(string)
-	if err := s.app.ConfirmPasswordReset(r.Context(), col, token, password, passwordConfirm, requestIP(r)); err != nil {
+	if err := s.app.ConfirmPasswordReset(r.Context(), col, token, password, passwordConfirm, s.clientIP(r)); err != nil {
 		s.handleError(w, r, err, "Failed to reset password.")
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) handleRequestEmailChange(w http.ResponseWriter, r *http.Request
 	}
 	newEmail, _ := body["newEmail"].(string)
 	actor := s.actor(r)
-	if err := s.app.RequestEmailChange(r.Context(), col, actor, newEmail, requestIP(r)); err != nil {
+	if err := s.app.RequestEmailChange(r.Context(), col, actor, newEmail, s.clientIP(r)); err != nil {
 		s.handleError(w, r, err, "Failed to request email change.")
 		return
 	}
@@ -121,7 +121,7 @@ func (s *Server) handleConfirmEmailChange(w http.ResponseWriter, r *http.Request
 	}
 	token, _ := body["token"].(string)
 	password, _ := body["password"].(string)
-	if err := s.app.ConfirmEmailChange(r.Context(), col, token, password, requestIP(r)); err != nil {
+	if err := s.app.ConfirmEmailChange(r.Context(), col, token, password, s.clientIP(r)); err != nil {
 		s.handleError(w, r, err, "Failed to confirm email change.")
 		return
 	}

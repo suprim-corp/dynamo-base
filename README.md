@@ -278,6 +278,11 @@ The HTTP server applies a small middleware chain to every request:
   `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
   `Strict-Transport-Security` is sent when the request arrives over TLS. JSON
   responses default to `Cache-Control: no-store`.
+- **Client IP resolution**: direct peer addresses are used by default. If the
+  API runs behind a reverse proxy, list the proxy IPs/CIDRs in
+  `DYNAMO_BASE_TRUSTED_PROXIES` (comma-separated); only requests from those
+  peers may supply `X-Forwarded-For`/`X-Real-IP` for rate limiting and realtime
+  client IP checks. Invalid forwarded values fall back to the direct peer.
 - **Request body limit**: JSON bodies are limited to `DYNAMO_BASE_MAX_BODY_BYTES`
   (default 4 MiB); multipart record uploads are limited to
   `DYNAMO_BASE_MAX_UPLOAD_BYTES` (default 64 MiB), and every file part is also
@@ -415,9 +420,10 @@ Mail drivers:
   `DYNAMO_BASE_SMTP_TLS` (default `true`; STARTTLS, or implicit TLS on port
   465) and `DYNAMO_BASE_SMTP_TIMEOUT_SECONDS` (default 15).
 - **Amazon SES v2** (`DYNAMO_BASE_MAILER=ses`): `DYNAMO_BASE_SES_FROM` must be a
-  verified SES sender; credentials use the AWS SDK default chain and
-  `AWS_REGION`; `DYNAMO_BASE_SES_ENDPOINT` overrides the endpoint for test
-  environments.
+  valid and verified SES sender; `AWS_REGION`/`AWS_DEFAULT_REGION` must be set
+  explicitly; static credentials must provide both `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`, or credentials can use the AWS SDK default chain;
+  `DYNAMO_BASE_SES_ENDPOINT` overrides the endpoint for test environments.
 
 Templates are rendered with `text/template` using safe context: `.App.Name`,
 `.App.URL`, `.Collection.ID`, `.Collection.Name`, `.Collection.Type`,
@@ -512,6 +518,7 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS`      | `120`         | clock-skew tolerance when filtering resumed unseen-shard stream records               |
 | `DYNAMO_BASE_CORS_ORIGINS`                    | empty         | comma-separated allowed browser origins; same-origin is always allowed; `*` only without credentials |
 | `DYNAMO_BASE_CORS_ALLOW_CREDENTIALS`          | `false`       | send `Access-Control-Allow-Credentials`; cannot be combined with `*`                                   |
+| `DYNAMO_BASE_TRUSTED_PROXIES`                 | empty         | comma-separated proxy IPs/CIDRs allowed to supply `X-Forwarded-For`/`X-Real-IP` for client IP limits   |
 | `DYNAMO_BASE_MAX_BODY_BYTES`                  | `4194304`     | maximum JSON request body size in bytes; larger requests get `413`                                      |
 | `DYNAMO_BASE_MAX_UPLOAD_BYTES`                | `67108864`    | maximum multipart record upload body size in bytes; larger requests get `413`                           |
 | `DYNAMO_BASE_FILES_BUCKET`                    | empty         | private S3 bucket for record files; empty disables uploads with `503`                                   |

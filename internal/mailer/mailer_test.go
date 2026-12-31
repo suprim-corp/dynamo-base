@@ -123,6 +123,32 @@ func TestSMTPBuildMessageAndValidation(t *testing.T) {
 	}
 }
 
+func TestSESConfigValidation(t *testing.T) {
+	for _, key := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("DYNAMO_BASE_SES_FROM", "noreply@example.com")
+	if _, err := SESConfigFromEnv(); err == nil {
+		t.Fatal("expected missing SES region error")
+	}
+	t.Setenv("AWS_REGION", "us-east-1")
+	if _, err := NewSES(context.Background(), SESConfig{Region: "us-east-1", From: "bad"}); err == nil {
+		t.Fatal("expected invalid SES From error")
+	}
+	if _, err := NewSES(context.Background(), SESConfig{Region: "us-east-1", From: "noreply@example.com", AccessKeyID: "only-key"}); err == nil {
+		t.Fatal("expected incomplete SES credentials error")
+	}
+	t.Setenv("AWS_ACCESS_KEY_ID", "key-only")
+	if _, err := SESConfigFromEnv(); err == nil {
+		t.Fatal("expected paired env credentials error")
+	}
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	cfg, err := SESConfigFromEnv()
+	if err != nil || cfg.Region != "us-east-1" || cfg.From != "noreply@example.com" {
+		t.Fatalf("SESConfigFromEnv = %+v err=%v", cfg, err)
+	}
+}
+
 func TestMailerConfigFromEnv(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_MAILER", "")
 	if m, err := FromEnv(context.Background()); err != nil || m != nil {

@@ -118,11 +118,11 @@ func (a *App) sendAuthEmail(ctx context.Context, col, rec map[string]any, typ, t
 	}
 	subject, body, err := a.renderAuthEmail(kind, col, rec, targetEmail, newEmail, tokenValue, expires)
 	if err != nil {
-		_ = a.st.DeleteAuthToken(ctx, collectionID(col), rid, typ)
+		_, _ = a.st.ConsumeAuthToken(ctx, collectionID(col), rid, typ, hash)
 		return fmt.Errorf("%w: %v", ErrMailDelivery, err)
 	}
 	if err := a.mail.Send(ctx, mailer.Message{To: []string{targetEmail}, Subject: subject, TextBody: body}); err != nil {
-		_ = a.st.DeleteAuthToken(ctx, collectionID(col), rid, typ)
+		_, _ = a.st.ConsumeAuthToken(ctx, collectionID(col), rid, typ, hash)
 		return fmt.Errorf("%w: %v", ErrMailDelivery, err)
 	}
 	return nil

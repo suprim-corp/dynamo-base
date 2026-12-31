@@ -21,6 +21,15 @@ func loadAPIConfig() (api.Config, error) {
 			}
 		}
 	}
+	trustedProxies := make([]string, 0)
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TRUSTED_PROXIES")); raw != "" {
+		for _, proxy := range strings.Split(raw, ",") {
+			proxy = strings.TrimSpace(proxy)
+			if proxy != "" {
+				trustedProxies = append(trustedProxies, proxy)
+			}
+		}
+	}
 
 	allowCredentials := false
 	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_CORS_ALLOW_CREDENTIALS")); raw != "" {
@@ -54,6 +63,7 @@ func loadAPIConfig() (api.Config, error) {
 		AllowCredentials:   allowCredentials,
 		MaxBodyBytes:       maxBodyBytes,
 		MaxUploadBodyBytes: maxUploadBodyBytes,
+		TrustedProxies:     trustedProxies,
 	})
 }
 

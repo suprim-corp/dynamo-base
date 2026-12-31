@@ -86,11 +86,19 @@ func SESConfigFromEnv() (SESConfig, error) {
 		return SESConfig{}, fmt.Errorf("DYNAMO_BASE_SES_FROM is required when DYNAMO_BASE_MAILER=ses")
 	}
 	region := firstNonEmpty(os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
+	if region == "" {
+		return SESConfig{}, fmt.Errorf("AWS_REGION or AWS_DEFAULT_REGION is required when DYNAMO_BASE_MAILER=ses")
+	}
+	accessKey := strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID"))
+	secretKey := strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY"))
+	if (accessKey == "") != (secretKey == "") {
+		return SESConfig{}, fmt.Errorf("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set together when DYNAMO_BASE_MAILER=ses")
+	}
 	return SESConfig{
 		Region:          region,
 		Endpoint:        strings.TrimSpace(os.Getenv("DYNAMO_BASE_SES_ENDPOINT")),
-		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
-		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+		AccessKeyID:     accessKey,
+		SecretAccessKey: secretKey,
 		From:            from,
 	}, nil
 }

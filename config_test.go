@@ -10,11 +10,12 @@ func TestLoadAPIConfigDefaults(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_CORS_ALLOW_CREDENTIALS", "")
 	t.Setenv("DYNAMO_BASE_MAX_BODY_BYTES", "")
 	t.Setenv("DYNAMO_BASE_MAX_UPLOAD_BYTES", "")
+	t.Setenv("DYNAMO_BASE_TRUSTED_PROXIES", "")
 	cfg, err := loadAPIConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.AllowedOrigins) != 0 || cfg.AllowCredentials || cfg.MaxBodyBytes != 4<<20 || cfg.MaxUploadBodyBytes != 64<<20 {
+	if len(cfg.AllowedOrigins) != 0 || len(cfg.TrustedProxies) != 0 || cfg.AllowCredentials || cfg.MaxBodyBytes != 4<<20 || cfg.MaxUploadBodyBytes != 64<<20 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -24,6 +25,7 @@ func TestLoadAPIConfigParsesAndNormalizesOrigins(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_CORS_ALLOW_CREDENTIALS", "true")
 	t.Setenv("DYNAMO_BASE_MAX_BODY_BYTES", "1024")
 	t.Setenv("DYNAMO_BASE_MAX_UPLOAD_BYTES", "8388608")
+	t.Setenv("DYNAMO_BASE_TRUSTED_PROXIES", "10.0.0.1/8, 192.0.2.5")
 	cfg, err := loadAPIConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +35,9 @@ func TestLoadAPIConfigParsesAndNormalizesOrigins(t *testing.T) {
 	}
 	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://app.example.com" || cfg.AllowedOrigins[1] != "http://localhost:5173" {
 		t.Fatalf("origins = %v", cfg.AllowedOrigins)
+	}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != "10.0.0.0/8" || cfg.TrustedProxies[1] != "192.0.2.5" {
+		t.Fatalf("trusted proxies = %v", cfg.TrustedProxies)
 	}
 }
 
@@ -79,6 +84,7 @@ func TestLoadAPIConfigRejectsInvalidValues(t *testing.T) {
 			"DYNAMO_BASE_CORS_ALLOW_CREDENTIALS": "true",
 		}},
 		{name: "invalid origin", env: map[string]string{"DYNAMO_BASE_CORS_ORIGINS": "not-an-origin"}},
+		{name: "invalid trusted proxy", env: map[string]string{"DYNAMO_BASE_TRUSTED_PROXIES": "not-an-ip"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,6 +92,7 @@ func TestLoadAPIConfigRejectsInvalidValues(t *testing.T) {
 			t.Setenv("DYNAMO_BASE_CORS_ALLOW_CREDENTIALS", "")
 			t.Setenv("DYNAMO_BASE_MAX_BODY_BYTES", "")
 			t.Setenv("DYNAMO_BASE_MAX_UPLOAD_BYTES", "")
+			t.Setenv("DYNAMO_BASE_TRUSTED_PROXIES", "")
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}

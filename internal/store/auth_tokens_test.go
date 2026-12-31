@@ -99,6 +99,31 @@ func TestAuthTokenConsumeIsAtomic(t *testing.T) {
 	}
 }
 
+func TestPutAuthTokenIfAbsentPreservesExistingToken(t *testing.T) {
+	d := newAuthTokenStore(t)
+	ctx := context.Background()
+	const cid = "col000000000004"
+	const rid = "rec000000000004"
+	const typ = "verification"
+	if err := d.PutAuthToken(ctx, cid, rid, typ, map[string]any{"tokenHash": "first"}); err != nil {
+		t.Fatalf("PutAuthToken: %v", err)
+	}
+	err := d.PutAuthTokenIfAbsent(ctx, cid, rid, typ, map[string]any{"tokenHash": "second"})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("PutAuthTokenIfAbsent over existing = %v, want ErrConflict", err)
+	}
+	got, err := d.GetAuthToken(ctx, cid, rid, typ)
+	if err != nil || fmt.Sprint(got["tokenHash"]) != "first" {
+		t.Fatalf("existing token changed: %v err=%v", got, err)
+	}
+	if err := d.DeleteAuthToken(ctx, cid, rid, typ); err != nil {
+		t.Fatalf("DeleteAuthToken: %v", err)
+	}
+	if err := d.PutAuthTokenIfAbsent(ctx, cid, rid, typ, map[string]any{"tokenHash": "second"}); err != nil {
+		t.Fatalf("PutAuthTokenIfAbsent after delete: %v", err)
+	}
+}
+
 func TestDeleteRecordsRemovesAuthTokens(t *testing.T) {
 	d := newAuthTokenStore(t)
 	ctx := context.Background()

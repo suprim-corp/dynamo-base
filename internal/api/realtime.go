@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"time"
 
@@ -29,7 +28,7 @@ func (s *Server) handleRealtimeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	broker := s.app.Realtime()
-	client := broker.Register(requestIP(r))
+	client := broker.Register(s.clientIP(r))
 	defer broker.Unregister(client.ID())
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -92,7 +91,7 @@ func (s *Server) handleRealtimeSubscribe(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	err = s.app.Realtime().Subscribe(clientID, requestIP(r), s.actor(r), subscriptions)
+	err = s.app.Realtime().Subscribe(clientID, s.clientIP(r), s.actor(r), subscriptions)
 	if err != nil {
 		switch {
 		case errors.Is(err, core.ErrRealtimeClient):
@@ -131,12 +130,4 @@ func parseRealtimeSubscriptions(raw any) ([]string, bool) {
 func writeSSE(w io.Writer, id, event string, data []byte) error {
 	_, err := fmt.Fprintf(w, "id:%s\nevent:%s\ndata:%s\n\n", id, event, data)
 	return err
-}
-
-func requestIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
-	}
-	return r.RemoteAddr
 }

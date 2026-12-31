@@ -88,6 +88,13 @@ func (a *App) checkAuthRate(scope, clientIP string) error {
 		a.authRate = map[string][]time.Time{}
 	}
 	cutoff := now.Add(-time.Minute)
+	if len(a.authRate) > 1024 {
+		for k, ts := range a.authRate {
+			if len(ts) == 0 || !ts[len(ts)-1].After(cutoff) {
+				delete(a.authRate, k)
+			}
+		}
+	}
 	times := a.authRate[key]
 	keep := make([]time.Time, 0, len(times)+1)
 	for _, t := range times {
@@ -107,14 +114,20 @@ func (a *App) checkAuthRate(scope, clientIP string) error {
 	return nil
 }
 
-func (a *App) reserveAuthCooldown(ctx context.Context, cid, typ, key, rid string, now time.Time) (bool, error) {
+func (a *App) authCooldownActive(key string, now time.Time) bool {
 	policy := a.normalizedAuthPolicy()
+	if policy.RequestCooldown <= 0 {
+		return false
+	}
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
-	if a.authCooldown == nil {
-		a.authCooldown = map[string]time.Time{}
-	}
-	if last, ok := a.authCooldown[key]; ok && policy.RequestCooldown > 0 && now.Sub(last) < policy.RequestCooldown {
+	last, ok := a.authCooldown[key]
+	return ok && now.Sub(last) < policy.RequestCooldown
+}
+
+func (a *App) reserveAuthCooldown(ctx context.Context, cid, typ, key, rid string, now time.Time) (bool, error) {
+	policy := a.normalizedAuthPolicy()
+	if a.authCooldownActive(key, now) {
 		return false, nil
 	}
 	if rid != "" {
@@ -126,7 +139,30 @@ func (a *App) reserveAuthCooldown(ctx context.Context, cid, typ, key, rid string
 			lastSec := intVal(tok, "lastSentAt", 0)
 			if lastSec > 0 && policy.RequestCooldown > 0 &&
 				now.Sub(time.Unix(lastSec, 0).UTC()) < policy.RequestCooldown {
+				a.authMu.Lock()
+				if a.authCooldown == nil {
+					a.authCooldown = map[string]time.Time{}
+				}
+				if existing, ok := a.authCooldown[key]; !ok || time.Unix(lastSec, 0).UTC().After(existing) {
+					a.authCooldown[key] = time.Unix(lastSec, 0).UTC()
+				}
+				a.authMu.Unlock()
 				return false, nil
+			}
+		}
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.authCooldown == nil {
+		a.authCooldown = map[string]time.Time{}
+	}
+	if last, ok := a.authCooldown[key]; ok && policy.RequestCooldown > 0 && now.Sub(last) < policy.RequestCooldown {
+		return false, nil
+	}
+	if len(a.authCooldown) > 1024 {
+		for k, last := range a.authCooldown {
+			if policy.RequestCooldown <= 0 || now.Sub(last) >= policy.RequestCooldown {
+				delete(a.authCooldown, k)
 			}
 		}
 	}
