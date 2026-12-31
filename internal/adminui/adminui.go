@@ -110,7 +110,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(rel, "/") {
 		trimmed := strings.TrimSuffix(rel, "/")
-		if trimmed == "assets" || strings.HasPrefix(trimmed, "assets/") || !validPath(trimmed) {
+		if trimmed == "assets" || strings.HasPrefix(trimmed, "assets/") ||
+			path.Ext(trimmed) != "" || !validPath(trimmed) {
 			http.NotFound(w, r)
 			return
 		}
@@ -125,7 +126,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serve(w, r, a)
 		return
 	}
-	if strings.HasPrefix(rel, "assets/") || path.Ext(rel) != "" {
+	if rel == "assets" || strings.HasPrefix(rel, "assets/") || path.Ext(rel) != "" {
 		http.NotFound(w, r)
 		return
 	}

@@ -73,6 +73,37 @@ describe('apiRequest', () => {
     assert.equal(onUnauthorized.mock.calls.length, 1)
   })
 
+  it('treats 403 as a session rejection and keeps bare error fields', async () => {
+    const onUnauthorized = vi.fn()
+    configureApi({ getToken: () => 'token', onUnauthorized })
+    const fetchMock = vi.fn()
+    fetchMock.mockResolvedValue(
+      jsonResponse(403, {
+        status: 403,
+        message: 'Only superusers can access this resource.',
+        data: {},
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await assert.rejects(apiRequest('/settings'), ApiError)
+    assert.equal(onUnauthorized.mock.calls.length, 1)
+
+    fetchMock.mockResolvedValue(jsonResponse(401, { mfaId: 'mfa_123' }))
+    let mfaError: unknown
+    try {
+      await apiRequest('/collections/_superusers/auth-with-password', {
+        method: 'POST',
+        skipUnauthorizedHandler: true,
+      })
+    } catch (err) {
+      mfaError = err
+    }
+    assert.ok(mfaError instanceof ApiError)
+    assert.equal(mfaError.status, 401)
+    assert.equal(mfaError.data.mfaId, 'mfa_123')
+  })
+
   it('returns a connection error when fetch rejects', async () => {
     const fetchMock = vi.fn()
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))

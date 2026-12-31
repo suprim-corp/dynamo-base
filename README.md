@@ -344,23 +344,29 @@ than one hop.
 
 The service embeds a Vue 3 single-page admin app served under `/_/` (`/` and
 `/_` redirect to `/_/`). Unauthenticated app routes redirect to `/_/login`.
-Sign-in uses `POST /api/collections/_superusers/auth-with-password`; the
-session is restored and rotated with `auth-refresh` on reload, expires with the
-JWT `exp`, and any API `401` returns the browser to login. The session is
-stored in `localStorage` under `dynamobase_admin_auth`.
+Sign-in uses `POST /api/collections/_superusers/auth-with-password`. If the
+superuser collection has MFA enabled and the server returns an `mfaId`, the
+login view switches to a second step supporting TOTP (`/auth-with-totp`) and
+emailed OTP (`/request-otp` then `/auth-with-otp`) based on `/auth-methods`.
+The session is restored and rotated with `auth-refresh` on reload; auth
+rejections clear it, transient refresh failures keep the stored token for a
+later retry, and expiry follows the JWT `exp`. Any API `401` or `403` clears
+the session and returns the browser to login. The session is stored in
+`localStorage` under `dynamobase_admin_auth`.
 
-The current slice ships superuser sign-in, session persistence/expiry, logout,
-guarded routing and an overview dashboard fed by `/api/health`,
-`/api/settings` and `/api/collections`. Collection and record management and
-operational screens are follow-up slices of issue #9.
+The current slice ships superuser sign-in (including MFA second factors),
+session persistence/expiry, logout, guarded routing and an overview dashboard
+fed by `/api/health`, `/api/settings` and `/api/collections`. Collection and
+record management and operational screens are follow-up slices of issue #9.
 
 Serving behavior:
 
 - `/_/` and client-side routes such as `/_/collections` return `index.html`
   with `Cache-Control: no-cache` and an `ETag`.
 - Hashed files under `/_/assets/` use
-  `Cache-Control: public, max-age=31536000, immutable`; missing assets and
-  paths with a file extension return `404` rather than the SPA shell.
+  `Cache-Control: public, max-age=31536000, immutable`; missing assets, the
+  bare `/assets` path and paths with a file extension (including a trailing
+  slash) return `404` rather than the SPA shell.
 - The admin handler replaces the API CSP with a same-origin policy
   (`script-src 'self'`, `style-src 'self'`, `connect-src 'self'`), keeping
   inline scripts and third-party origins blocked; `/api/*` retains

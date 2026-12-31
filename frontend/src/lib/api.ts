@@ -110,9 +110,18 @@ export async function apiRequest<T>(path: string, options: ApiOptions = {}): Pro
       typeof body.message === 'string' && body.message !== ''
         ? body.message
         : `Request failed with status ${response.status}.`
-    const data =
-      body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : {}
-    if (response.status === 401 && !options.skipUnauthorizedHandler) {
+    let data: Record<string, unknown>
+    if (body.data && typeof body.data === 'object') {
+      data = body.data as Record<string, unknown>
+    } else {
+      const entries = Object.entries(body)
+      const fields = entries.filter(([key]) => key !== 'status' && key !== 'message')
+      data = Object.fromEntries(fields)
+    }
+    if (
+      (response.status === 401 || response.status === 403) &&
+      !options.skipUnauthorizedHandler
+    ) {
       unauthorizedHandler?.()
     }
     throw new ApiError(response.status, message, data)

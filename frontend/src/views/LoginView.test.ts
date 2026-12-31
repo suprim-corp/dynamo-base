@@ -104,6 +104,30 @@ describe('LoginView', () => {
     assert.equal(router.currentRoute.value.fullPath, '/landing?tab=recent')
   })
 
+  it('switches to the two-factor step when the server requires MFA', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      const path = url.split('?')[0]
+      if (path.endsWith('/auth-with-password')) {
+        return Promise.resolve(jsonResponse(401, { mfaId: 'mfa_1' }))
+      }
+      if (path.endsWith('/auth-methods')) {
+        return Promise.resolve(
+          jsonResponse(200, { otp: { enabled: true }, totp: { enabled: true }, mfa: { enabled: true } }),
+        )
+      }
+      return Promise.resolve(jsonResponse(404, { status: 404, message: 'Not found.', data: {} }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = await mountLogin()
+
+    await fillAndSubmit(wrapper, 'admin@example.com', 'secret-password')
+    await flushPromises()
+
+    assert.match(wrapper.text(), /Two-factor authentication/)
+    assert.equal(authState.token, null)
+  })
+
   it('falls back to the overview for an external redirect target', async () => {
     const token = makeToken()
     const fetchMock = vi.fn()

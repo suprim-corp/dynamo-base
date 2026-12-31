@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { apiRequest } from './api'
+import { ApiError, apiRequest } from './api'
 
 export interface AdminRecord {
   id: string
@@ -13,10 +13,22 @@ interface StoredSession {
   record: AdminRecord
 }
 
-type AuthResponse = {
+export type AuthResponse = {
   token: string
   record: AdminRecord
 }
+
+type AuthenticatedLogin = {
+  status: 'authenticated'
+  record: AdminRecord
+}
+
+type MfaLogin = {
+  status: 'mfa'
+  mfaId: string
+}
+
+export type LoginResult = AuthenticatedLogin | MfaLogin
 
 export const authState = reactive<{
   token: string | null
@@ -80,6 +92,15 @@ function setSession(token: string, record: AdminRecord): void {
   store?.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, record }))
 }
 
+// Validates the JWT shape, applies the session and returns the record.
+export function applyAuthResponse(result: AuthResponse): AdminRecord {
+  if (decodeExpiry(result.token) === 0) {
+    throw new Error('The server returned an invalid session token.')
+  }
+  setSession(result.token, result.record)
+  return result.record
+}
+
 export function clearSession(): void {
   authState.token = null
   authState.record = null
@@ -88,7 +109,7 @@ export function clearSession(): void {
   store?.removeItem(AUTH_STORAGE_KEY)
 }
 
-export function readStoredSession(now = Date.now()): StoredSession | null {
+export function readStoredSession(): StoredSession | null {
   const store = storage()
   if (!store) {
     return null
@@ -103,11 +124,6 @@ export function readStoredSession(now = Date.now()): StoredSession | null {
       store.removeItem(AUTH_STORAGE_KEY)
       return null
     }
-    const expiresAt = decodeExpiry(parsed.token)
-    if (expiresAt === 0 || expiresAt <= now) {
-      store.removeItem(AUTH_STORAGE_KEY)
-      return null
-    }
     return parsed
   } catch {
     store.removeItem(AUTH_STORAGE_KEY)
@@ -115,44 +131,31 @@ export function readStoredSession(now = Date.now()): StoredSession | null {
   }
 }
 
-export async function login(identity: string, password: string): Promise<AdminRecord> {
-  const result = await apiRequest<AuthResponse>(
-    '/collections/_superusers/auth-with-password',
-    {
-      method: 'POST',
-      body: { identity: identity.trim(), password },
-      skipAuth: true,
-      skipUnauthorizedHandler: true,
-    },
-  )
-  if (decodeExpiry(result.token) === 0) {
-    throw new Error('The server returned an invalid session token.')
-  }
-  setSession(result.token, result.record)
-  return result.record
-}
-
-async function refreshSession(token: string): Promise<boolean> {
+export async function login(identity: string, password: string): Promise<LoginResult> {
   try {
     const result = await apiRequest<AuthResponse>(
-      '/collections/_superusers/auth-refresh',
+      '/collections/_superusers/auth-with-password',
       {
         method: 'POST',
+        body: { identity: identity.trim(), password },
         skipAuth: true,
         skipUnauthorizedHandler: true,
-        headers: { Authorization: token },
       },
     )
-    if (decodeExpiry(result.token) === 0) {
-      clearSession()
-      return false
+    return { status: 'authenticated', record: applyAuthResponse(result) }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      const mfaId = error.data.mfaId
+      if (typeof mfaId === 'string' && mfaId !== '') {
+        return { status: 'mfa', mfaId }
+      }
     }
-    setSession(result.token, result.record)
-    return true
-  } catch {
-    clearSession()
-    return false
+    throw error
   }
+}
+
+function isSessionRejection(status: number): boolean {
+  return status === 400 || status === 401 || status === 403 || status === 404
 }
 
 export async function restoreSession(): Promise<boolean> {
@@ -164,8 +167,30 @@ export async function restoreSession(): Promise<boolean> {
   const expiresAt = decodeExpiry(stored.token)
   authState.token = stored.token
   authState.record = stored.record
-  authState.expiresAt = expiresAt
-  return refreshSession(stored.token)
+  authState.expiresAt = expiresAt > 0 ? expiresAt : null
+  try {
+    const result = await apiRequest<AuthResponse>(
+      '/collections/_superusers/auth-refresh',
+      {
+        method: 'POST',
+        skipAuth: true,
+        skipUnauthorizedHandler: true,
+        headers: { Authorization: stored.token },
+      },
+    )
+    if (decodeExpiry(result.token) === 0) {
+      clearSession()
+      return false
+    }
+    setSession(result.token, result.record)
+    return true
+  } catch (error) {
+    if (error instanceof ApiError && isSessionRejection(error.status)) {
+      clearSession()
+      return false
+    }
+    return expiresAt > 0 && expiresAt > Date.now()
+  }
 }
 
 export function logout(): void {

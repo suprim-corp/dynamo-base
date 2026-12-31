@@ -39,16 +39,26 @@ navigation.
   record are stored in `localStorage` under `dynamobase_admin_auth`; expiry is
   read from the JWT `exp` claim, a timer signs out at expiry, and reload
   validates/rotates the session through
-  `/api/collections/_superusers/auth-refresh`. Any API `401` clears the session
-  and redirects to login. Logout is client-side because superuser tokens are
+  `/api/collections/_superusers/auth-refresh`. Stored tokens that look locally
+  expired are still offered for refresh (the backend accepts refreshable expired
+  tokens to tolerate client clock skew); auth rejections (`400`, `401`, `403`,
+  `404`) clear the session, while transient refresh failures keep the stored
+  token for a later retry. Any API `401` or `403` clears the session and
+  redirects to login. Logout is client-side because superuser tokens are
   stateless JWT credentials.
+- **MFA:** when password auth returns `401 {"mfaId": ...}`, the login view
+  switches to a second-factor step driven by `/auth-methods`. It supports TOTP
+  (`/auth-with-totp`) and emailed OTP (`/request-otp` then `/auth-with-otp`),
+  shows only the methods the server reports as enabled, and returns to password
+  sign-in when the challenge is cancelled or expires.
 - **Redirects:** post-login navigation only accepts same-origin internal paths;
   protocol-relative, backslash, control-character and external URLs fall back
   to `/`.
-- **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store,
-  redirect sanitizer, router guards, login and overview views. Go tests cover
-  the embedded handler, SPA fallback, cache headers, ETag handling, method
-  restrictions, traversal rejection and coexistence with API CSP headers.
+- **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store and
+  MFA helpers, redirect sanitizer, router guards, login/MFA and overview views.
+  Go tests cover the embedded handler, SPA fallback, cache headers, ETag
+  handling, method restrictions, traversal rejection and coexistence with API
+  CSP headers.
 
 ## Alternatives considered
 

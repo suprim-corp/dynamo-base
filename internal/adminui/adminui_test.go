@@ -93,10 +93,12 @@ func TestServesSPAFallbackForClientRoutes(t *testing.T) {
 func TestMissingAssetsAndTraversalReturnNotFound(t *testing.T) {
 	h := testHandler(t)
 	cases := []string{
+		"/_/assets",
 		"/_/assets/missing.js",
 		"/_/assets/",
 		"/_/assets/../index.html",
 		"/_/missing.css",
+		"/_/missing.css/",
 	}
 	for _, target := range cases {
 		rec := request(t, h, http.MethodGet, target, nil)

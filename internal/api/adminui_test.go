@@ -109,9 +109,11 @@ func TestAdminUIRoutesAndHeaders(t *testing.T) {
 		t.Fatalf("revalidated asset status = %d, want 304", revalidated.StatusCode)
 	}
 
-	missing, _ := doNoRedirect(t, srv, http.MethodGet, "/_/assets/missing.js", nil)
-	if missing.StatusCode != http.StatusNotFound {
-		t.Fatalf("missing asset status = %d, want 404", missing.StatusCode)
+	for _, target := range []string{"/_/assets", "/_/assets/missing.js", "/_/missing.css/"} {
+		missing, _ := doNoRedirect(t, srv, http.MethodGet, target, nil)
+		if missing.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404", target, missing.StatusCode)
+		}
 	}
 }
 

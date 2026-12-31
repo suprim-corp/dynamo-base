@@ -50,9 +50,12 @@ describe('auth session', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    const record = await login(' admin@example.com ', 'secret')
+    const result = await login(' admin@example.com ', 'secret')
 
-    assert.equal(record.email, 'admin@example.com')
+    if (result.status !== 'authenticated') {
+      assert.fail('expected an authenticated login result')
+    }
+    assert.equal(result.record.email, 'admin@example.com')
     assert.equal(authState.token, token)
     assert.equal(authState.expiresAt, exp * 1000)
     assert.equal(isSessionValid(), true)
@@ -64,11 +67,26 @@ describe('auth session', () => {
     assert.deepEqual(body, { identity: 'admin@example.com', password: 'secret' })
   })
 
-  it('drops malformed or expired stored sessions', () => {
+  it('returns an MFA challenge instead of a session when a second factor is required', async () => {
+    const fetchMock = vi.fn()
+    fetchMock.mockResolvedValue(jsonResponse(401, { mfaId: 'mfa_123' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await login('admin@example.com', 'secret')
+
+    assert.equal(result.status, 'mfa')
+    if (result.status === 'mfa') {
+      assert.equal(result.mfaId, 'mfa_123')
+    }
+    assert.equal(authState.token, null)
+    assert.equal(localStorage.getItem(AUTH_STORAGE_KEY), null)
+  })
+
+  it('drops malformed stored sessions but keeps expired tokens for refresh', () => {
     localStorage.setItem(AUTH_STORAGE_KEY, '{not json')
     assert.equal(readStoredSession(), null)
 
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token: 'abc', record: { id: '1' } }))
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token: 'abc', record: {} }))
     assert.equal(readStoredSession(), null)
 
     const expired = makeToken(Math.floor(Date.now() / 1000) - 60)
@@ -76,16 +94,17 @@ describe('auth session', () => {
       AUTH_STORAGE_KEY,
       JSON.stringify({ token: expired, record: { id: 'su_1' } }),
     )
-    assert.equal(readStoredSession(), null)
-    assert.equal(localStorage.getItem(AUTH_STORAGE_KEY), null)
+    const stored = readStoredSession()
+    assert.ok(stored)
+    assert.equal(stored.token, expired)
   })
 
-  it('refreshes a stored session on restore', async () => {
-    const current = makeToken(Math.floor(Date.now() / 1000) + 3600)
+  it('refreshes a stored expired token with the server before dropping it', async () => {
+    const expired = makeToken(Math.floor(Date.now() / 1000) - 60)
     const rotated = makeToken(Math.floor(Date.now() / 1000) + 7200)
     localStorage.setItem(
       AUTH_STORAGE_KEY,
-      JSON.stringify({ token: current, record: { id: 'su_1', email: 'old@example.com' } }),
+      JSON.stringify({ token: expired, record: { id: 'su_1', email: 'old@example.com' } }),
     )
     const fetchMock = vi.fn()
     fetchMock.mockResolvedValue(
@@ -99,10 +118,10 @@ describe('auth session', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     assert.equal(url, '/api/collections/_superusers/auth-refresh')
     const headers = init.headers as Record<string, string>
-    assert.equal(headers.Authorization, current)
+    assert.equal(headers.Authorization, expired)
   })
 
-  it('clears the session when refresh rejects it', async () => {
+  it('clears the session when refresh rejects the token', async () => {
     const current = makeToken(Math.floor(Date.now() / 1000) + 3600)
     localStorage.setItem(
       AUTH_STORAGE_KEY,
@@ -110,13 +129,30 @@ describe('auth session', () => {
     )
     const fetchMock = vi.fn()
     fetchMock.mockResolvedValue(
-      jsonResponse(401, { status: 401, message: 'Invalid token.', data: {} }),
+      jsonResponse(404, { status: 404, message: 'Missing auth record context.', data: {} }),
     )
     vi.stubGlobal('fetch', fetchMock)
 
     assert.equal(await restoreSession(), false)
     assert.equal(authState.token, null)
     assert.equal(localStorage.getItem(AUTH_STORAGE_KEY), null)
+  })
+
+  it('keeps a locally valid session when refresh fails transiently', async () => {
+    const current = makeToken(Math.floor(Date.now() / 1000) + 3600)
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ token: current, record: { id: 'su_1', email: 'admin@example.com' } }),
+    )
+    const fetchMock = vi.fn()
+    fetchMock.mockResolvedValue(
+      jsonResponse(503, { status: 503, message: 'Service unavailable.', data: {} }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    assert.equal(await restoreSession(), true)
+    assert.equal(authState.token, current)
+    assert.ok(localStorage.getItem(AUTH_STORAGE_KEY) !== null)
   })
 
   it('clears state on logout', async () => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import MfaChallenge from '../components/MfaChallenge.vue'
 import { ApiError, fieldErrors } from '../lib/api'
 import { login } from '../lib/auth'
 import { safeRedirect } from '../lib/redirect'
@@ -15,6 +16,7 @@ const form = reactive({
 const fieldErrorsState = reactive<{ identity?: string; password?: string }>({})
 const formError = ref('')
 const submitting = ref(false)
+const mfa = ref<{ mfaId: string } | null>(null)
 
 async function submit(): Promise<void> {
   fieldErrorsState.identity = form.identity.trim() ? undefined : 'Enter your email address.'
@@ -26,7 +28,11 @@ async function submit(): Promise<void> {
 
   submitting.value = true
   try {
-    await login(form.identity, form.password)
+    const result = await login(form.identity, form.password)
+    if (result.status === 'mfa') {
+      mfa.value = { mfaId: result.mfaId }
+      return
+    }
     await router.replace(safeRedirect(route.query.redirect))
   } catch (error) {
     if (error instanceof ApiError) {
@@ -45,6 +51,15 @@ async function submit(): Promise<void> {
     submitting.value = false
   }
 }
+
+async function completeMfa(): Promise<void> {
+  await router.replace(safeRedirect(route.query.redirect))
+}
+
+function cancelMfa(): void {
+  mfa.value = null
+  form.password = ''
+}
 </script>
 
 <template>
@@ -54,50 +69,61 @@ async function submit(): Promise<void> {
         <span class="brand-mark" aria-hidden="true">DB</span>
         <span class="brand-text">DynamoBase</span>
       </div>
-      <h1 id="login-title" class="title">Sign in to the admin</h1>
-      <p class="subtitle">Use your superuser email and password.</p>
 
-      <form class="form" novalidate @submit.prevent="submit">
-        <div v-if="formError" class="alert" role="alert">{{ formError }}</div>
+      <MfaChallenge
+        v-if="mfa"
+        :mfa-id="mfa.mfaId"
+        :email="form.identity.trim()"
+        @verified="completeMfa"
+        @cancel="cancelMfa"
+      />
 
-        <div class="field">
-          <label for="identity">Email address</label>
-          <input
-            id="identity"
-            v-model="form.identity"
-            name="identity"
-            type="email"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-            :aria-invalid="Boolean(fieldErrorsState.identity)"
-            :aria-describedby="fieldErrorsState.identity ? 'identity-error' : undefined"
-          />
-          <p v-if="fieldErrorsState.identity" id="identity-error" class="field-error">
-            {{ fieldErrorsState.identity }}
-          </p>
-        </div>
+      <template v-else>
+        <h1 id="login-title" class="title">Sign in to the admin</h1>
+        <p class="subtitle">Use your superuser email and password.</p>
 
-        <div class="field">
-          <label for="password">Password</label>
-          <input
-            id="password"
-            v-model="form.password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            :aria-invalid="Boolean(fieldErrorsState.password)"
-            :aria-describedby="fieldErrorsState.password ? 'password-error' : undefined"
-          />
-          <p v-if="fieldErrorsState.password" id="password-error" class="field-error">
-            {{ fieldErrorsState.password }}
-          </p>
-        </div>
+        <form class="form" novalidate @submit.prevent="submit">
+          <div v-if="formError" class="alert" role="alert">{{ formError }}</div>
 
-        <button class="submit" type="submit" :disabled="submitting">
-          {{ submitting ? 'Signing in…' : 'Sign in' }}
-        </button>
-      </form>
+          <div class="field">
+            <label for="identity">Email address</label>
+            <input
+              id="identity"
+              v-model="form.identity"
+              name="identity"
+              type="email"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              :aria-invalid="Boolean(fieldErrorsState.identity)"
+              :aria-describedby="fieldErrorsState.identity ? 'identity-error' : undefined"
+            />
+            <p v-if="fieldErrorsState.identity" id="identity-error" class="field-error">
+              {{ fieldErrorsState.identity }}
+            </p>
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <input
+              id="password"
+              v-model="form.password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              :aria-invalid="Boolean(fieldErrorsState.password)"
+              :aria-describedby="fieldErrorsState.password ? 'password-error' : undefined"
+            />
+            <p v-if="fieldErrorsState.password" id="password-error" class="field-error">
+              {{ fieldErrorsState.password }}
+            </p>
+          </div>
+
+          <button class="btn-primary" type="submit" :disabled="submitting">
+            {{ submitting ? 'Signing in…' : 'Sign in' }}
+          </button>
+        </form>
+      </template>
     </section>
   </main>
 </template>
@@ -141,87 +167,6 @@ async function submit(): Promise<void> {
 
 .brand-text {
   font-weight: 600;
-}
-
-.title {
-  margin: 0;
-  font-size: 22px;
-  line-height: 1.3;
-}
-
-.subtitle {
-  margin: 6px 0 24px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field label {
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.field input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-}
-
-.field input:focus {
-  border-color: var(--accent);
-}
-
-.field input[aria-invalid='true'] {
-  border-color: var(--danger);
-}
-
-.field-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 13px;
-}
-
-.alert {
-  padding: 10px 12px;
-  border: 1px solid var(--danger-border);
-  background: var(--danger-bg);
-  color: var(--danger);
-  border-radius: 8px;
-  font-size: 14px;
-}
-
-.submit {
-  width: 100%;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.submit:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.submit:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
 }
 
 @media (max-width: 420px) {
