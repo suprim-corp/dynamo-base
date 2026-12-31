@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/suprim-corp/dynamo-base/internal/adminui"
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 )
@@ -108,6 +109,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, adminui.BasePath, http.StatusFound)
+	})
+	s.mux.HandleFunc("GET /_", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, adminui.BasePath, http.StatusMovedPermanently)
+	})
+	s.mux.Handle("GET /_/", adminui.Handler())
+
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	s.mux.HandleFunc("PATCH /api/settings", s.handleSettingsUpdate)
