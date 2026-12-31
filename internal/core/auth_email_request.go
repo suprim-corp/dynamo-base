@@ -40,10 +40,11 @@ func (a *App) RequestVerification(ctx context.Context, col map[string]any, email
 		_, _ = a.reserveAuthCooldown(ctx, cid, authTokenTypeVerification, key, "", now)
 		return nil
 	}
+	rid := strVal(rec, "id")
 	if boolVal(rec, "verified") {
+		_, _ = a.reserveAuthCooldown(ctx, cid, authTokenTypeVerification, key, rid, now)
 		return nil
 	}
-	rid := strVal(rec, "id")
 	ok, err := a.reserveAuthCooldown(ctx, cid, authTokenTypeVerification, key, rid, now)
 	if err != nil {
 		return err
@@ -136,14 +137,6 @@ func (a *App) RequestEmailChange(ctx context.Context, col map[string]any, actor 
 	if strings.EqualFold(strVal(rec, "email"), newEmail) {
 		return &ValidationError{Fields: map[string]string{"newEmail": "Must be different from the current email."}}
 	}
-	probe := map[string]any{"id": strVal(rec, "id"), "email": newEmail}
-	if err := a.checkUniqueAuthEmail(ctx, col, probe, strVal(rec, "id")); err != nil {
-		var verr *ValidationError
-		if errors.As(err, &verr) && verr.Fields["email"] != "" {
-			return &ValidationError{Fields: map[string]string{"newEmail": verr.Fields["email"]}}
-		}
-		return err
-	}
 	now := a.authNow()
 	key := cooldownKey(cid, authTokenTypeEmailChange, strVal(rec, "id"))
 	ok, err := a.reserveAuthCooldown(ctx, cid, authTokenTypeEmailChange, key, strVal(rec, "id"), now)
@@ -152,6 +145,15 @@ func (a *App) RequestEmailChange(ctx context.Context, col map[string]any, actor 
 	}
 	if !ok {
 		return nil
+	}
+	probe := map[string]any{"id": strVal(rec, "id"), "email": newEmail}
+	if err := a.checkUniqueAuthEmail(ctx, col, probe, strVal(rec, "id")); err != nil {
+		a.clearAuthCooldown(key)
+		var verr *ValidationError
+		if errors.As(err, &verr) && verr.Fields["email"] != "" {
+			return &ValidationError{Fields: map[string]string{"newEmail": verr.Fields["email"]}}
+		}
+		return err
 	}
 	if err := a.sendAuthEmail(ctx, col, rec, authTokenTypeEmailChange, newEmail, newEmail, mailer.KindEmailChange, now); err != nil {
 		a.clearAuthCooldown(key)
