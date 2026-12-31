@@ -34,6 +34,7 @@ func buildRecordWithFiles(col map[string]any, existing, body map[string]any, cre
 	}
 
 	verr := newValidationError()
+	rotateTokenKey := false
 
 	if pw, ok := body["password"].(string); ok {
 		if pc, has := body["passwordConfirm"]; has {
@@ -141,8 +142,7 @@ func buildRecordWithFiles(col map[string]any, existing, body map[string]any, cre
 			}
 			rec[key] = string(hash)
 			if !creating {
-				// rotate the token key so previously issued tokens are revoked
-				rec["tokenKey"] = genTokenKey()
+				rotateTokenKey = true
 			}
 		case "text", "email", "url", "editor":
 			s, ok := raw.(string)
@@ -227,6 +227,13 @@ func buildRecordWithFiles(col map[string]any, existing, body map[string]any, cre
 		rec[name] = value
 	}
 
+	if !creating && strVal(existing, "email") != strVal(rec, "email") {
+		rotateTokenKey = true
+		if _, ok := body["verified"]; !ok {
+			rec["verified"] = false
+		}
+	}
+
 	now := nowString()
 	for _, f := range fields {
 		if f.Type != "autodate" {
@@ -262,6 +269,10 @@ func buildRecordWithFiles(col map[string]any, existing, body map[string]any, cre
 		if _, ok := rec["emailVisibility"]; !ok {
 			rec["emailVisibility"] = false
 		}
+	}
+	if !creating && rotateTokenKey {
+		// password and email changes revoke previously issued auth tokens
+		rec["tokenKey"] = genTokenKey()
 	}
 
 	for _, f := range fields {

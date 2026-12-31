@@ -109,6 +109,11 @@ type Store interface {
 	ListRecordsConsistent(ctx context.Context, collectionID string) ([]map[string]any, error)
 	DeleteRecords(ctx context.Context, collectionID string) error
 
+	PutAuthToken(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
+	GetAuthToken(ctx context.Context, collectionID, recordID, tokenType string) (map[string]any, error)
+	ConsumeAuthToken(ctx context.Context, collectionID, recordID, tokenType, tokenHash string) (map[string]any, error)
+	DeleteAuthToken(ctx context.Context, collectionID, recordID, tokenType string) error
+
 	QueryRecords(ctx context.Context, q RecordQuery) (CandidateBatch, error)
 	ValidateIndexes(ctx context.Context, collectionID string, fields []IndexField) error
 	RebuildIndexes(ctx context.Context, collectionID, generation string, fields []IndexField) (int, error)

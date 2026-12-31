@@ -1,0 +1,9 @@
+Hello,
+
+Please verify your email address {{.Email}} for the {{.Collection.Name}} collection in {{.App.Name}}.
+
+Verification token: {{.Token}}
+Confirmation link: {{.ActionURL}}
+This request expires at {{.ExpiresAt}}.
+
+If you did not request this, you can ignore this message.

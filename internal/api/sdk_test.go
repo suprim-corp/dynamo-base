@@ -2,17 +2,49 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/suprim-corp/dynamo-base/internal/mailer"
 )
+
+type fileMailer struct {
+	dir string
+	mu  sync.Mutex
+	seq int
+}
+
+func (m *fileMailer) Send(ctx context.Context, msg mailer.Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.seq++
+	name := filepath.Join(m.dir, fmt.Sprintf("%06d.json", m.seq))
+	m.mu.Unlock()
+	data, err := json.Marshal(map[string]any{
+		"to":      msg.To,
+		"subject": msg.Subject,
+		"text":    msg.TextBody,
+	})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, data, 0o600)
+}
 
 // TestPocketBaseSDK runs the official PocketBase JS SDK end to end against the
 // HTTP API: auth, collections, records, filters, pagination and API rules.
 func TestPocketBaseSDK(t *testing.T) {
 	env := newEnv(t)
+	mailDir := t.TempDir()
+	env.app.SetMailer(&fileMailer{dir: mailDir})
 
 	const superuserEmail = "sdk-admin@example.com"
 	const superuserPassword = "sdk-admin-password"
@@ -47,6 +79,7 @@ func TestPocketBaseSDK(t *testing.T) {
 		"DYNAMO_BASE_URL="+env.base,
 		"POCKETBASE_SUPERUSER_EMAIL="+superuserEmail,
 		"POCKETBASE_SUPERUSER_PASSWORD="+superuserPassword,
+		"POCKETBASE_MAIL_DIR="+mailDir,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

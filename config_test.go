@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 )
 
 func TestLoadAPIConfigDefaults(t *testing.T) {
@@ -32,6 +33,34 @@ func TestLoadAPIConfigParsesAndNormalizesOrigins(t *testing.T) {
 	}
 	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://app.example.com" || cfg.AllowedOrigins[1] != "http://localhost:5173" {
 		t.Fatalf("origins = %v", cfg.AllowedOrigins)
+	}
+}
+
+func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
+	for k := range map[string]string{
+		"DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS":     "",
+		"DYNAMO_BASE_AUTH_COOLDOWN_SECONDS":      "",
+		"DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE": "",
+	} {
+		t.Setenv(k, "")
+	}
+	policy, err := loadAuthPolicy()
+	if err != nil || policy.TokenTTL != 0 || policy.RequestCooldown != 0 || policy.MaxRequestsPerMinute != 0 {
+		t.Fatalf("default policy = %+v err=%v", policy, err)
+	}
+	t.Setenv("DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS", "3600")
+	t.Setenv("DYNAMO_BASE_AUTH_COOLDOWN_SECONDS", "30")
+	t.Setenv("DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE", "5")
+	policy, err = loadAuthPolicy()
+	if err != nil {
+		t.Fatalf("loadAuthPolicy: %v", err)
+	}
+	if policy.TokenTTL != time.Hour || policy.RequestCooldown != 30*time.Second || policy.MaxRequestsPerMinute != 5 {
+		t.Fatalf("policy = %+v", policy)
+	}
+	t.Setenv("DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE", "0")
+	if _, err := loadAuthPolicy(); err == nil {
+		t.Fatal("expected invalid rate limit error")
 	}
 }
 
