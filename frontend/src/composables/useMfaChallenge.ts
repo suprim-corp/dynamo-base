@@ -79,6 +79,7 @@ export function useMfaChallenge(mfaId: string, email: string, onVerified: () => 
     codeError.value = ''
     try {
       otpId.value = await requestLoginOTP(email)
+      code.value = ''
       info.value = `We sent a verification code to ${email}.`
     } catch (err) {
       applyError(err)

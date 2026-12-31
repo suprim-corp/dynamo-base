@@ -347,7 +347,8 @@ The service embeds a Vue 3 single-page admin app served under `/_/` (`/` and
 Sign-in uses `POST /api/collections/_superusers/auth-with-password`. If the
 superuser collection has MFA enabled and the server returns an `mfaId`, the
 login view switches to a second step supporting TOTP (`/auth-with-totp`) and
-emailed OTP (`/request-otp` then `/auth-with-otp`) based on `/auth-methods`.
+emailed OTP (`/request-otp` then `/auth-with-otp`, with resend) based on
+`/auth-methods`.
 The session is restored and rotated with `auth-refresh` on reload; auth
 rejections clear it, transient refresh failures keep the stored token for a
 later retry, and expiry follows the JWT `exp`. Any API `401` or `403` clears

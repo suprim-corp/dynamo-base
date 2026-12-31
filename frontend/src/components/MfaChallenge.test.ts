@@ -122,6 +122,72 @@ describe('MfaChallenge', () => {
     assert.deepEqual(body, { mfaId: 'mfa_1', otpId: 'otp_1', password: '87654321' })
   })
 
+  it('resends an email code and verifies the latest challenge', async () => {
+    const token = makeToken()
+    let otpRequests = 0
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      const path = url.split('?')[0]
+      if (path === METHODS) {
+        return Promise.resolve(jsonResponse(200, { otp: { enabled: true }, totp: { enabled: true } }))
+      }
+      if (path === '/api/collections/_superusers/request-otp') {
+        otpRequests += 1
+        return Promise.resolve(jsonResponse(200, { otpId: `otp_${otpRequests}` }))
+      }
+      if (path === '/api/collections/_superusers/auth-with-otp') {
+        return Promise.resolve(
+          jsonResponse(200, { token, record: { id: 'su_1', email: 'admin@example.com' } }),
+        )
+      }
+      return Promise.resolve(jsonResponse(404, { status: 404, message: 'Not found.', data: {} }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(MfaChallenge, {
+      props: { mfaId: 'mfa_1', email: 'admin@example.com' },
+    })
+    await flushPromises()
+
+    const otpRadio = wrapper.get('input[value="otp"]')
+    await otpRadio.setValue(true)
+    let buttons = wrapper.findAll('button')
+    const send = buttons.find((button) => {
+      const text = button.text()
+      return text.includes('Send email code')
+    })
+    assert.ok(send)
+    await send.trigger('click')
+    await flushPromises()
+    assert.equal(otpRequests, 1)
+
+    buttons = wrapper.findAll('button')
+    const resend = buttons.find((button) => {
+      const text = button.text()
+      return text.includes('Resend email code')
+    })
+    assert.ok(resend)
+    await resend.trigger('click')
+    await flushPromises()
+    assert.equal(otpRequests, 2)
+
+    const code = wrapper.get('#otp-code')
+    await code.setValue('12345678')
+    const form = wrapper.get('form')
+    await form.trigger('submit')
+    await flushPromises()
+
+    assert.equal(wrapper.emitted('verified')?.length, 1)
+    const calls = fetchMock.mock.calls
+    const otpCall = calls.find(
+      (call) => String(call[0]) === '/api/collections/_superusers/auth-with-otp',
+    )
+    assert.ok(otpCall)
+    const init = otpCall[1]
+    assert.ok(init)
+    const body = JSON.parse(String(init.body))
+    assert.equal(body.otpId, 'otp_2')
+  })
+
   it('requires a code before verifying', async () => {
     const fetchMock = mockFetch({
       [METHODS]: { status: 200, body: { otp: { enabled: false }, totp: { enabled: true } } },

@@ -43,14 +43,16 @@ navigation.
   expired are still offered for refresh (the backend accepts refreshable expired
   tokens to tolerate client clock skew); auth rejections (`400`, `401`, `403`,
   `404`) clear the session, while transient refresh failures keep the stored
-  token for a later retry. Any API `401` or `403` clears the session and
-  redirects to login. Logout is client-side because superuser tokens are
-  stateless JWT credentials.
+  token for a later retry. The restore path only writes a successful or
+  locally-valid session into reactive state after refresh settles, so an
+  expired-stored-token retry is not cancelled by the expiry timer. Any API
+  `401` or `403` clears the session and redirects to login. Logout is
+  client-side because superuser tokens are stateless JWT credentials.
 - **MFA:** when password auth returns `401 {"mfaId": ...}`, the login view
   switches to a second-factor step driven by `/auth-methods`. It supports TOTP
-  (`/auth-with-totp`) and emailed OTP (`/request-otp` then `/auth-with-otp`),
-  shows only the methods the server reports as enabled, and returns to password
-  sign-in when the challenge is cancelled or expires.
+  (`/auth-with-totp`) and emailed OTP (`/request-otp` then `/auth-with-otp`,
+  with resend), shows only the methods the server reports as enabled, and
+  returns to password sign-in when the challenge is cancelled or expires.
 - **Redirects:** post-login navigation only accepts same-origin internal paths;
   protocol-relative, backslash, control-character and external URLs fall back
   to `/`.

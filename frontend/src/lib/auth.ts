@@ -165,9 +165,6 @@ export async function restoreSession(): Promise<boolean> {
     return false
   }
   const expiresAt = decodeExpiry(stored.token)
-  authState.token = stored.token
-  authState.record = stored.record
-  authState.expiresAt = expiresAt > 0 ? expiresAt : null
   try {
     const result = await apiRequest<AuthResponse>(
       '/collections/_superusers/auth-refresh',
@@ -189,7 +186,13 @@ export async function restoreSession(): Promise<boolean> {
       clearSession()
       return false
     }
-    return expiresAt > 0 && expiresAt > Date.now()
+    if (expiresAt > 0 && expiresAt > Date.now()) {
+      authState.token = stored.token
+      authState.record = stored.record
+      authState.expiresAt = expiresAt
+      return true
+    }
+    return false
   }
 }
 

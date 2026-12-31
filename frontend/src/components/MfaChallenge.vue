@@ -115,6 +115,14 @@ const {
           <button class="btn-primary" type="submit" :disabled="verifying">
             {{ verifying ? 'Verifying…' : 'Verify code' }}
           </button>
+          <button
+            type="button"
+            class="btn-secondary"
+            :disabled="sending || verifying"
+            @click="sendOTP"
+          >
+            {{ sending ? 'Sending…' : 'Resend email code' }}
+          </button>
         </template>
       </template>
 
