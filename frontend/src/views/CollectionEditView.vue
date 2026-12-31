@@ -34,6 +34,7 @@ const {
   isDirty,
   loadNew,
   loadExisting,
+  validate,
   save,
 } = useCollectionForm()
 
@@ -70,6 +71,9 @@ async function persist(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
+  if (!validate()) {
+    return
+  }
   if (exists.value) {
     const changes = detectDestructiveChanges(originalFields.value, form.fields)
     if (changes) {

@@ -167,10 +167,7 @@ export function useCollectionForm() {
     }
   }
 
-  async function save(): Promise<SaveResult | null> {
-    if (saving.value) {
-      return null
-    }
+  function validate(): boolean {
     clearErrors()
     savedMessage.value = ''
     const validation = validateCollectionForm(form, {
@@ -182,15 +179,18 @@ export function useCollectionForm() {
     typeError.value = validation.typeError
     fieldErrorsMap.value = validation.fieldErrors
     ruleErrors.value = validation.ruleErrors
-    if (
-      validation.nameError ||
-      validation.typeError ||
-      Object.keys(validation.fieldErrors).length > 0 ||
-      Object.keys(validation.ruleErrors).length > 0
-    ) {
+    return (
+      validation.nameError === '' &&
+      validation.typeError === '' &&
+      Object.keys(validation.fieldErrors).length === 0 &&
+      Object.keys(validation.ruleErrors).length === 0
+    )
+  }
+
+  async function save(): Promise<SaveResult | null> {
+    if (saving.value || !validate()) {
       return null
     }
-
     saving.value = true
     try {
       if (exists.value) {
@@ -244,6 +244,7 @@ export function useCollectionForm() {
     isDirty,
     loadNew,
     loadExisting,
+    validate,
     save,
   }
 }

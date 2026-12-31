@@ -8,6 +8,7 @@ import {
   existingPosts,
   listResponse,
   mountEditorAt,
+  setRuleMode,
 } from './collection_edit_test_utils'
 
 beforeEach(() => {
@@ -113,6 +114,33 @@ describe('CollectionEditView destructive save confirmation', () => {
     await cancel.trigger('click')
     const dialogAfterCancel = wrapper.find('[role="dialog"]')
     assert.equal(dialogAfterCancel.exists(), false)
+    assert.equal(patched.length, 0)
+  })
+
+  it('validates the form before opening the destructive prompt', async () => {
+    const patched: Record<string, unknown>[] = []
+    postsPatchApi(patched)
+    const { wrapper } = await mountEditorAt('/collections/col_posts')
+    const remove = wrapper.get('button[aria-label="Remove title"]')
+    await remove.trigger('click')
+    await setRuleMode(wrapper, 'updateRule', 'expression')
+    const form = wrapper.get('form')
+    await form.trigger('submit')
+    await flushPromises()
+
+    assert.match(
+      wrapper.text(),
+      /Enter a filter expression or choose Public access explicitly\./,
+    )
+    const dialog = wrapper.find('[role="dialog"]')
+    assert.equal(dialog.exists(), false)
+    assert.equal(patched.length, 0)
+
+    await setRuleMode(wrapper, 'updateRule', 'locked')
+    await form.trigger('submit')
+    await flushPromises()
+    const opened = wrapper.get('[role="dialog"]')
+    assert.match(opened.text(), /Confirm destructive schema changes/)
     assert.equal(patched.length, 0)
   })
 
