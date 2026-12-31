@@ -10,7 +10,7 @@ import {
   listResponse,
   mountEditorAt,
   setCheckbox,
-  setRuleSuperuserOnly,
+  setRuleMode,
 } from './collection_edit_test_utils'
 
 beforeEach(() => {
@@ -57,8 +57,8 @@ describe('CollectionEditView', () => {
     const fieldName = card.get('input[id^="field-name-"]')
     await fieldName.setValue('title')
     await setCheckbox(card, 'Required', true)
-    await setRuleSuperuserOnly(wrapper, 'List / search rule superuser only', false)
-    await setRuleSuperuserOnly(wrapper, 'Create rule superuser only', false)
+    await setRuleMode(wrapper, 'listRule', 'public')
+    await setRuleMode(wrapper, 'createRule', 'expression')
     const createRule = wrapper.get('#rule-createRule')
     await createRule.setValue('@request.auth.id != ""')
 
@@ -110,9 +110,6 @@ describe('CollectionEditView', () => {
     assert.equal((nameInput.element as HTMLInputElement).value, 'posts')
 
     await nameInput.setValue('articles')
-    const card = wrapper.get('article.field-card')
-    const fieldName = card.get('input[id^="field-name-"]')
-    await fieldName.setValue('headline')
     const form = wrapper.get('form')
     await form.trigger('submit')
     await flushPromises()
@@ -125,7 +122,7 @@ describe('CollectionEditView', () => {
     assert.equal(fields.length, 2)
     assert.equal(fields[0].name, 'id')
     assert.equal(fields[0].system, true)
-    assert.equal(fields[1].name, 'headline')
+    assert.equal(fields[1].name, 'title')
     assert.equal(payload.listRule, '')
     assert.equal(payload.viewRule, null)
     assert.equal(payload.createRule, '@request.auth.id != ""')

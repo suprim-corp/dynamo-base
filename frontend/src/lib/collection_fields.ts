@@ -49,8 +49,33 @@ export function toFieldPayload(field: EditableField): Record<string, unknown> {
   return out
 }
 
-export function validateFields(fields: EditableField[]): Record<string, string> {
+function selectValues(field: EditableField): string[] {
+  if (!Array.isArray(field.values)) {
+    return []
+  }
+  const values: string[] = []
+  for (const value of field.values) {
+    const text = String(value)
+    const trimmed = text.trim()
+    if (trimmed !== '') {
+      values.push(trimmed)
+    }
+  }
+  return values
+}
+
+export function validateFields(
+  fields: EditableField[],
+  reservedNames: string[] = [],
+): Record<string, string> {
   const errors: Record<string, string> = {}
+  const systemNames = new Set<string>()
+  for (const field of fields) {
+    if (field.system) {
+      const raw = String(field.name ?? '')
+      systemNames.add(raw.trim())
+    }
+  }
   const seen = new Set<string>()
   for (const field of fields) {
     if (field.system) {
@@ -67,7 +92,7 @@ export function validateFields(fields: EditableField[]): Record<string, string> 
         'Use letters, numbers and underscores; start with a letter or underscore.'
       continue
     }
-    if (RESERVED_NAMES[name]) {
+    if (RESERVED_NAMES[name] || systemNames.has(name) || reservedNames.includes(name)) {
       errors[field.clientKey] = `The field name "${name}" is reserved.`
       continue
     }
@@ -80,6 +105,12 @@ export function validateFields(fields: EditableField[]): Record<string, string> 
     if (field.type === 'relation') {
       if (typeof field.collectionId !== 'string' || field.collectionId.trim() === '') {
         errors[field.clientKey] = 'Select a target collection for this relation.'
+        continue
+      }
+    }
+    if (field.type === 'select') {
+      if (selectValues(field).length === 0) {
+        errors[field.clientKey] = 'Add at least one option for this select field.'
         continue
       }
     }

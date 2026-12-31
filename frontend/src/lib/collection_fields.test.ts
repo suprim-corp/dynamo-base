@@ -48,14 +48,18 @@ describe('collection field helpers', () => {
     original.id = 'f1'
     original.required = true
     original.hidden = true
-    const replaced = replaceFieldType(original, 'select')
+    original.indexed = true
+    const replaced = replaceFieldType(original, 'email')
     assert.equal(replaced.clientKey, original.clientKey)
     assert.equal(replaced.name, 'status')
     assert.equal(replaced.id, 'f1')
     assert.equal(replaced.required, true)
     assert.equal(replaced.hidden, true)
-    assert.equal(replaced.type, 'select')
+    assert.equal(replaced.type, 'email')
+    assert.equal(replaced.indexed, true)
     assert.equal(replaced.pattern, undefined)
+    const unindexable = replaceFieldType(original, 'json')
+    assert.equal(unindexable.indexed, undefined)
   })
 
   it('decides which fields can be indexed', () => {
@@ -126,6 +130,7 @@ describe('collection field helpers', () => {
       createField('relation', 'author'),
       createField('select', 'tags'),
     ]
+    fields[4].values = ['a', 'b']
     fields[4].maxSelect = 2
     fields[4].minSelect = 3
     const errors = validateFields(fields)
@@ -140,5 +145,20 @@ describe('collection field helpers', () => {
     const duplicateErrors = validateFields(validFields)
     assert.match(duplicateErrors[duplicate.clientKey], /Duplicate field name/)
     assert.match(duplicateErrors[validFields[2].clientKey], /reserved/)
+  })
+
+  it('rejects system field names and empty select options', () => {
+    const userID = createField('text', 'id')
+    const systemID = editableField({ id: 'sys', name: 'id', type: 'text', system: true })
+    const fromFields = validateFields([systemID, userID])
+    assert.match(fromFields[userID.clientKey], /reserved/)
+
+    const authEmail = createField('email', 'email')
+    const reserved = validateFields([authEmail], ['email', 'id'])
+    assert.match(reserved[authEmail.clientKey], /reserved/)
+
+    const select = createField('select', 'status')
+    const selectErrors = validateFields([select])
+    assert.match(selectErrors[select.clientKey], /at least one option/)
   })
 })

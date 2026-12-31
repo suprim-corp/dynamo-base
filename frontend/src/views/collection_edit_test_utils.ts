@@ -114,11 +114,11 @@ export async function setCheckbox(
   await input.setValue(value)
 }
 
-export async function setRuleSuperuserOnly(
+export async function setRuleMode(
   wrapper: VueWrapper,
-  ariaLabel: string,
-  value: boolean,
+  ruleKey: string,
+  mode: string,
 ): Promise<void> {
-  const input = wrapper.get(`input[aria-label="${ariaLabel}"]`)
-  await input.setValue(value)
+  const input = wrapper.get(`#rule-${ruleKey}-${mode}`)
+  await input.setValue(true)
 }

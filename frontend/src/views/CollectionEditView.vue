@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
 import AppShell from '../components/AppShell.vue'
 import CollectionFieldsEditor from '../components/CollectionFieldsEditor.vue'
 import CollectionRulesEditor from '../components/CollectionRulesEditor.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { useCollectionForm } from '../composables/useCollectionForm'
 import { fetchAppName } from '../lib/app_brand'
+import { detectDestructiveChanges, type DestructiveChanges } from '../lib/collection_form'
+import { destructiveCopy } from '../lib/destructive_copy'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,6 +20,7 @@ const {
   exists,
   isSystem,
   currentId,
+  originalFields,
   loading,
   saving,
   loadError,
@@ -55,10 +59,35 @@ watch(
   { immediate: true },
 )
 
-async function submit(): Promise<void> {
+const pendingDestructive = ref<DestructiveChanges | null>(null)
+const destructiveDialog = computed(() => destructiveCopy(pendingDestructive.value))
+
+async function persist(): Promise<void> {
   const result = await save()
   if (result && result.created) {
     await router.replace({ name: 'collection-edit', params: { collection: result.id } })
+  }
+}
+
+async function submit(): Promise<void> {
+  if (exists.value) {
+    const changes = detectDestructiveChanges(originalFields.value, form.fields)
+    if (changes) {
+      pendingDestructive.value = changes
+      return
+    }
+  }
+  await persist()
+}
+
+async function confirmDestructiveSave(): Promise<void> {
+  pendingDestructive.value = null
+  await persist()
+}
+
+function cancelDestructiveSave(): void {
+  if (!saving.value) {
+    pendingDestructive.value = null
   }
 }
 
@@ -197,6 +226,16 @@ onBeforeUnmount(() => {
           <RouterLink class="btn-secondary" :to="{ name: 'collections' }">Cancel</RouterLink>
         </div>
       </form>
+
+      <ConfirmDialog
+        :open="pendingDestructive !== null"
+        :title="destructiveDialog.title"
+        :message="destructiveDialog.message"
+        :confirm-label="destructiveDialog.confirmLabel"
+        :busy="saving"
+        @confirm="confirmDestructiveSave"
+        @cancel="cancelDestructiveSave"
+      />
     </div>
   </AppShell>
 </template>

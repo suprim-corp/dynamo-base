@@ -1,6 +1,13 @@
 import { RULE_KEYS, type CollectionRecord, type RuleKey } from './collections'
 
-export type RulesMap = Record<RuleKey, string | null>
+export type RuleMode = 'locked' | 'expression' | 'public'
+
+export interface RuleState {
+  mode: RuleMode
+  expression: string
+}
+
+export type RulesMap = Record<RuleKey, RuleState>
 
 export interface RuleMeta {
   key: RuleKey
@@ -43,20 +50,24 @@ export const RULE_META: RuleMeta[] = [
 ]
 
 export function emptyRules(): RulesMap {
-  return {
-    listRule: null,
-    viewRule: null,
-    createRule: null,
-    updateRule: null,
-    deleteRule: null,
+  const rules = {} as RulesMap
+  for (const key of RULE_KEYS) {
+    rules[key] = { mode: 'locked', expression: '' }
   }
+  return rules
 }
 
 export function rulesFromCollection(collection: CollectionRecord): RulesMap {
   const rules = emptyRules()
   for (const key of RULE_KEYS) {
     const value = collection[key]
-    rules[key] = typeof value === 'string' ? value : null
+    if (typeof value !== 'string') {
+      rules[key] = { mode: 'locked', expression: '' }
+    } else if (value === '') {
+      rules[key] = { mode: 'public', expression: '' }
+    } else {
+      rules[key] = { mode: 'expression', expression: value }
+    }
   }
   return rules
 }
@@ -64,7 +75,25 @@ export function rulesFromCollection(collection: CollectionRecord): RulesMap {
 export function rulesPayload(rules: RulesMap): Record<RuleKey, string | null> {
   const payload = {} as Record<RuleKey, string | null>
   for (const key of RULE_KEYS) {
-    payload[key] = rules[key] === null ? null : String(rules[key])
+    const state = rules[key]
+    if (state.mode === 'locked') {
+      payload[key] = null
+    } else if (state.mode === 'public') {
+      payload[key] = ''
+    } else {
+      payload[key] = state.expression
+    }
   }
   return payload
+}
+
+export function validateRules(rules: RulesMap): Partial<Record<RuleKey, string>> {
+  const errors: Partial<Record<RuleKey, string>> = {}
+  for (const key of RULE_KEYS) {
+    const state = rules[key]
+    if (state.mode === 'expression' && state.expression.trim() === '') {
+      errors[key] = 'Enter a filter expression or choose Public access explicitly.'
+    }
+  }
+  return errors
 }

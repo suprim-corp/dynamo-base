@@ -365,10 +365,14 @@ The current build ships:
   and truncate with confirmations; field builder for every supported field
   type and option (including relation targets, select values, file limits,
   indexed flags and system fields shown read-only); and an API-rules editor
-  where a locked rule maps to `null` (superusers only) and an unlocked rule
-  maps to an expression (`""` allows public access). Server validation errors
-  map back to the name, fields or rule inputs, and navigating away with
-  unsaved changes asks for confirmation.
+  with an explicit access mode per rule: Superusers only (`null`), Filter
+  expression (non-empty string) or Public access (`""`). Changing mode never
+  silently grants public access and preserves a typed expression; client
+  validation rejects empty expressions and select fields without options.
+  Server validation errors map back to the name, fields or rule inputs.
+  Saving an update that removes or renames fields, or changes field types,
+  asks for confirmation naming the affected fields before persisting.
+  Navigating away with unsaved changes also asks for confirmation.
 
 Record management and operational screens are follow-up slices of issue #9.
 

@@ -23,7 +23,9 @@ const emit = defineEmits<{
 }>()
 
 const titleId = useId()
+const dialogRef = ref<HTMLElement | null>(null)
 const cancelButton = ref<HTMLButtonElement | null>(null)
+let previousFocus: HTMLElement | null = null
 
 function cancel(): void {
   if (!props.busy) {
@@ -31,17 +33,77 @@ function cancel(): void {
   }
 }
 
+function restoreFocus(): void {
+  const target = previousFocus
+  previousFocus = null
+  if (target && target.isConnected) {
+    target.focus()
+  }
+}
+
+function captureFocus(): void {
+  const active = document.activeElement
+  previousFocus = active instanceof HTMLElement && active !== document.body ? active : null
+  void nextTick(() => {
+    cancelButton.value?.focus()
+  })
+}
+
+function focusableItems(): HTMLElement[] {
+  if (!dialogRef.value) {
+    return []
+  }
+  const selector =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  return Array.from(dialogRef.value.querySelectorAll<HTMLElement>(selector))
+}
+
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && props.open && !props.busy) {
-    emit('cancel')
+  if (!props.open) {
+    return
+  }
+  if (event.key === 'Escape') {
+    if (!props.busy) {
+      event.preventDefault()
+      emit('cancel')
+    }
+    return
+  }
+  if (event.key !== 'Tab') {
+    return
+  }
+  const items = focusableItems()
+  if (items.length === 0) {
+    event.preventDefault()
+    dialogRef.value?.focus()
+    return
+  }
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement
+  const inside = Boolean(
+    dialogRef.value && active instanceof Node && dialogRef.value.contains(active),
+  )
+  if (event.shiftKey) {
+    if (!inside || active === first) {
+      event.preventDefault()
+      last.focus()
+    }
+    return
+  }
+  if (!inside || active === last) {
+    event.preventDefault()
+    first.focus()
   }
 }
 
 watch(
   () => props.open,
-  (open) => {
+  (open, wasOpen) => {
     if (open) {
-      void nextTick(() => cancelButton.value?.focus())
+      captureFocus()
+    } else if (wasOpen) {
+      restoreFocus()
     }
   },
 )
@@ -49,18 +111,28 @@ watch(
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   if (props.open) {
-    void nextTick(() => cancelButton.value?.focus())
+    captureFocus()
   }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  if (props.open) {
+    restoreFocus()
+  }
 })
 </script>
 
 <template>
   <div v-if="open" class="dialog-backdrop" @click.self="cancel">
-    <div class="dialog" role="dialog" aria-modal="true" :aria-labelledby="titleId">
+    <div
+      ref="dialogRef"
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+    >
       <h2 :id="titleId" class="dialog-title">{{ title }}</h2>
       <p class="dialog-message">{{ message }}</p>
       <div class="dialog-actions">
@@ -100,6 +172,10 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   box-shadow: var(--shadow);
   padding: 24px;
+}
+
+.dialog:focus {
+  outline: none;
 }
 
 .dialog-title {

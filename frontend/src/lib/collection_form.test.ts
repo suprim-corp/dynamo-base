@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'vitest'
-import { editableField } from './collection_field_types'
+import { createField, editableField } from './collection_field_types'
 import {
   buildCreatePayload,
   buildUpdatePayload,
+  detectDestructiveChanges,
   duplicateCollectionForm,
   validateCollectionForm,
 } from './collection_form'
-import { emptyRules, rulesFromCollection, rulesPayload } from './collection_rules'
+import { emptyRules, rulesFromCollection, rulesPayload, validateRules } from './collection_rules'
 import type { CollectionRecord } from './collections'
 
 const baseCollection: CollectionRecord = {
@@ -26,21 +27,32 @@ const baseCollection: CollectionRecord = {
 }
 
 describe('collection rules and form helpers', () => {
-  it('maps collection rules preserving null and empty semantics', () => {
+  it('maps collection rules preserving null, public and expression semantics', () => {
     const rules = rulesFromCollection(baseCollection)
-    assert.equal(rules.listRule, '')
-    assert.equal(rules.viewRule, null)
-    assert.equal(rules.createRule, '@request.auth.id != ""')
+    assert.deepEqual(rules.listRule, { mode: 'public', expression: '' })
+    assert.deepEqual(rules.viewRule, { mode: 'locked', expression: '' })
+    assert.deepEqual(rules.createRule, { mode: 'expression', expression: '@request.auth.id != ""' })
     const payload = rulesPayload(rules)
     assert.equal(payload.listRule, '')
     assert.equal(payload.viewRule, null)
-    assert.deepEqual(emptyRules(), {
-      listRule: null,
-      viewRule: null,
-      createRule: null,
-      updateRule: null,
-      deleteRule: null,
-    })
+    assert.equal(payload.createRule, '@request.auth.id != ""')
+    const empty = emptyRules()
+    for (const key of ['listRule', 'viewRule', 'createRule', 'updateRule', 'deleteRule'] as const) {
+      assert.deepEqual(empty[key], { mode: 'locked', expression: '' })
+    }
+  })
+
+  it('requires an expression for expression rules and never defaults unlocked to public', () => {
+    const rules = emptyRules()
+    rules.listRule = { mode: 'expression', expression: '   ' }
+    assert.match(
+      validateRules(rules).listRule ?? '',
+      /Enter a filter expression or choose Public access/,
+    )
+    assert.equal(rulesPayload(rules).listRule, '   ')
+    rules.listRule = { mode: 'public', expression: '' }
+    assert.equal(validateRules(rules).listRule, undefined)
+    assert.equal(rulesPayload(rules).listRule, '')
   })
 
   it('builds create and update payloads with the right fields', () => {
@@ -79,7 +91,7 @@ describe('collection rules and form helpers', () => {
     assert.equal(form.fields.length, 0)
   })
 
-  it('validates collection names and system renames', () => {
+  it('validates collection names, reserved system names and system renames', () => {
     const form = {
       name: 'posts',
       type: 'base' as const,
@@ -106,10 +118,67 @@ describe('collection rules and form helpers', () => {
     )
     assert.match(
       validateCollectionForm(
+        { ...form, name: '_superusers' },
+        { exists: false, isSystem: false, originalName: '' },
+      ).nameError,
+      /reserved/,
+    )
+    assert.equal(
+      validateCollectionForm(
+        { ...form, name: '_superusers', type: 'auth' },
+        { exists: true, isSystem: true, originalName: '_superusers' },
+      ).nameError,
+      '',
+    )
+    assert.match(
+      validateCollectionForm(
         { ...form, name: 'renamed' },
         { exists: true, isSystem: true, originalName: '_superusers' },
       ).nameError,
       /cannot be changed/,
     )
+
+    const baseEmail = createField('email', 'email')
+    const baseResult = validateCollectionForm(
+      { ...form, fields: [baseEmail] },
+      { exists: false, isSystem: false, originalName: '' },
+    )
+    assert.deepEqual(baseResult.fieldErrors, {})
+
+    const authEmail = validateCollectionForm(
+      { ...form, type: 'auth', fields: [createField('email', 'email')] },
+      { exists: false, isSystem: false, originalName: '' },
+    )
+    assert.equal(Object.keys(authEmail.fieldErrors).length, 1)
+  })
+
+  it('detects removed fields and type changes for destructive save confirmation', () => {
+    const first = createField('text', 'title')
+    first.id = 'f_title'
+    const second = createField('text', 'status')
+    second.id = 'f_status'
+    const original = [
+      { id: 'f_title', name: 'title', type: 'text' },
+      { id: 'f_status', name: 'status', type: 'text' },
+    ]
+    assert.equal(detectDestructiveChanges(original, [first, second]), null)
+
+    const changed = createField('number', 'status')
+    changed.id = 'f_status'
+    const typeChanges = detectDestructiveChanges(original, [first, changed])
+    assert.deepEqual(typeChanges, {
+      removed: [],
+      typeChanged: [{ name: 'status', from: 'text', to: 'number' }],
+    })
+
+    const removed = detectDestructiveChanges(original, [first])
+    assert.deepEqual(removed, {
+      removed: ['status'],
+      typeChanged: [],
+    })
+
+    const renamed = createField('text', 'headline')
+    const renamedChanges = detectDestructiveChanges(original, [renamed, second])
+    assert.deepEqual(renamedChanges, { removed: ['title'], typeChanged: [] })
   })
 })

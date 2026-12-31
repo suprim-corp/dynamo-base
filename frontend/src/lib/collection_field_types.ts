@@ -181,6 +181,9 @@ export function replaceFieldType(field: EditableField, nextType: string): Editab
   replacement.required = Boolean(field.required)
   replacement.hidden = Boolean(field.hidden)
   replacement.presentable = Boolean(field.presentable)
+  if (field.indexed && canIndexField(replacement)) {
+    replacement.indexed = true
+  }
   return replacement
 }
 

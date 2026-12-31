@@ -62,14 +62,24 @@ navigation.
   fields) in `PATCH /api/collections/{id}`, while creates and duplicates send
   only user fields so the server injects system fields. Duplicating strips
   system fields and server field IDs, and sanitises names starting with `_`.
-  Rule editors expose PocketBase's `null` (superuser-only) versus string
-  expression (`""` = public) distinction. System collections are read-only for
+  Rule editors expose three explicit access modes per rule: superusers only
+  (`null`), non-empty filter expression (string), or public (`""`). Switching
+  modes preserves the typed expression, and switching to expression mode
+  without an expression is a validation error rather than an implicit public
+  rule. System field names (`id` for base; `id`, `password`, `tokenKey`,
+  `email`, `emailVisibility`, `verified` for auth) are reserved on create and
+  edit, `_superusers` cannot be created as a new collection, and select fields
+  require at least one option. System collections are read-only for
   name/type and cannot be deleted or truncated from the UI. Delete/truncate
-  require confirmation, server validation errors map to the originating
-  input/section, and dirty forms block route changes and `beforeunload`.
+  and destructive schema saves (removed/renamed fields or changed field types)
+  require confirmation naming the affected fields; cancelling aborts the save.
+  Server validation errors map to the originating input/section; dirty forms
+  block route changes and `beforeunload`; the confirmation dialog traps focus
+  and restores it to the trigger on close.
 - **Tests:** Vitest + `@vue/test-utils` cover the API client, auth store and
-  MFA helpers, redirect sanitizer, router guards, login/MFA, overview and
-  collection list/editor/field-builder views. Go tests cover the embedded
+  MFA helpers, redirect sanitizer, router guards, login/MFA, overview,
+  collection list/editor/field-builder views, rule-mode validation, destructive
+  save confirmation and dialog focus handling. Go tests cover the embedded
   handler, SPA fallback, cache headers, ETag handling, method restrictions,
   traversal rejection and coexistence with API CSP headers.
 

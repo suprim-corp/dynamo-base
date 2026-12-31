@@ -7,8 +7,11 @@ import {
   collectionToForm,
   duplicateCollectionForm,
   newCollectionForm,
+  originalFieldInfo,
   validateCollectionForm,
   type CollectionFormState,
+  type OriginalFieldInfo,
+  type SaveResult,
 } from '../lib/collection_form'
 import { rulesPayload } from '../lib/collection_rules'
 import {
@@ -21,11 +24,6 @@ import {
   type RuleKey,
 } from '../lib/collections'
 
-export interface SaveResult {
-  id: string
-  created: boolean
-}
-
 export function useCollectionForm() {
   const form = reactive<CollectionFormState>(newCollectionForm())
   const collections = ref<CollectionRecord[]>([])
@@ -33,6 +31,7 @@ export function useCollectionForm() {
   const isSystem = ref(false)
   const currentId = ref('')
   const originalName = ref('')
+  const originalFields = ref<OriginalFieldInfo[]>([])
 
   const loading = ref(false)
   const saving = ref(false)
@@ -92,6 +91,7 @@ export function useCollectionForm() {
     isSystem.value = Boolean(collection.system)
     currentId.value = String(collection.id ?? '')
     originalName.value = form.name
+    originalFields.value = originalFieldInfo(form.fields)
   }
 
   function beginLoad(): number {
@@ -109,6 +109,7 @@ export function useCollectionForm() {
     isSystem.value = false
     currentId.value = ''
     originalName.value = ''
+    originalFields.value = []
     try {
       const listPromise = listCollections()
       if (duplicateOf) {
@@ -180,10 +181,12 @@ export function useCollectionForm() {
     nameError.value = validation.nameError
     typeError.value = validation.typeError
     fieldErrorsMap.value = validation.fieldErrors
+    ruleErrors.value = validation.ruleErrors
     if (
       validation.nameError ||
       validation.typeError ||
-      Object.keys(validation.fieldErrors).length > 0
+      Object.keys(validation.fieldErrors).length > 0 ||
+      Object.keys(validation.ruleErrors).length > 0
     ) {
       return null
     }
@@ -227,6 +230,7 @@ export function useCollectionForm() {
     exists,
     isSystem,
     currentId,
+    originalFields,
     loading,
     saving,
     loadError,
