@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"hash/fnv"
+	"sort"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,15 +15,33 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-const logDateLayout = "2006-01-02"
+const (
+	logDateLayout     = "2006-01-02"
+	logShardCount     = 8
+	maxLogQueryCalls  = 64
+	logTimestampWidth = 20
+)
+
+var logLevels = []string{"debug", "info", "warn", "error"}
 
 type logCursor struct {
 	Day string `json:"day"`
 	SK  string `json:"sk,omitempty"`
 }
 
-func logPartition(created time.Time) string {
-	return "log#" + created.UTC().Format(logDateLayout)
+type logCandidate struct {
+	sk    string
+	entry map[string]any
+}
+
+func logShard(id string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return int(h.Sum32() % logShardCount)
+}
+
+func logPartition(created time.Time, level, id string) string {
+	return fmt.Sprintf("log#%s#%s#%d", created.UTC().Format(logDateLayout), level, logShard(id))
 }
 
 func logSortKey(created time.Time, id string) string {
@@ -40,7 +59,7 @@ func (d *Dynamo) logItem(entry map[string]any, created, expires time.Time) (map[
 		return nil, err
 	}
 	return map[string]types.AttributeValue{
-		"pk":        sAttr(logPartition(created)),
+		"pk":        sAttr(logPartition(created, level, id)),
 		"sk":        sAttr(logSortKey(created, id)),
 		"level":     sAttr(level),
 		"expiresAt": &types.AttributeValueMemberN{Value: fmt.Sprintf("%d", expires.UTC().Unix())},
@@ -61,8 +80,9 @@ func (d *Dynamo) PutLog(ctx context.Context, entry map[string]any, created, expi
 	return err
 }
 
-// QueryLogs reads descending log pages across date partitions. The cursor is
-// opaque to callers and resumes after the last returned item.
+// QueryLogs reads descending pages across sharded level partitions with
+// bounded DynamoDB work. When the scan budget is reached a partial page and a
+// valid continuation cursor are returned.
 func (d *Dynamo) QueryLogs(ctx context.Context, q LogQuery) (LogPage, error) {
 	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) {
 		return LogPage{}, errors.New("invalid log query time range")
@@ -97,75 +117,81 @@ func (d *Dynamo) QueryLogs(ctx context.Context, q LogQuery) (LogPage, error) {
 			return LogPage{}, ErrInvalidCursor
 		}
 	}
-	items := make([]map[string]any, 0, q.Limit)
-	names := map[string]string{
-		"#pk": "pk",
-		"#sk": "sk",
+	levels := logLevels
+	if q.Level != "" {
+		levels = []string{q.Level}
 	}
+	items := make([]map[string]any, 0, q.Limit)
+	queriesUsed := 0
+	names := map[string]string{"#pk": "pk", "#sk": "sk"}
+
 	for i := startIndex; i < len(days); i++ {
 		day := days[i]
 		dayStart, _ := time.Parse(time.RFC3339, day+"T00:00:00Z")
 		dayEnd := dayStart.Add(24 * time.Hour)
-		if q.To.Add(time.Nanosecond).Before(dayStart) || q.From.After(dayEnd) {
+		loTime := maxTime(q.From, dayStart)
+		hiTime := minTime(q.To, dayEnd.Add(-time.Nanosecond))
+		if hiTime.Before(loTime) {
 			continue
 		}
-		lo := maxTime(q.From, dayStart)
-		hi := minTime(q.To, dayEnd.Add(-time.Nanosecond))
-		if hi.Before(lo) {
-			continue
+		streamQueries := len(levels) * logShardCount
+		if queriesUsed+streamQueries > maxLogQueryCalls {
+			return LogPage{Items: items, NextCursor: encodeLogCursor(day, "")}, nil
 		}
-		values := map[string]types.AttributeValue{
-			":pk": sAttr(logPartition(dayStart)),
-			":lo": sAttr(fmt.Sprintf("%020d#", lo.UTC().UnixNano())),
-			":hi": sAttr(fmt.Sprintf("%020d#\xff", hi.UTC().UnixNano())),
+		limitPerStream := q.Limit
+		upper := fmt.Sprintf("%0*d#", logTimestampWidth, hiTime.UTC().UnixNano()+1)
+		cursorActive := i == startIndex && cursor != nil && cursor.SK != ""
+		if cursorActive {
+			upper = cursor.SK
+			limitPerStream++
 		}
-		keyExpr := "#pk = :pk AND #sk BETWEEN :lo AND :hi"
-		filterExpr := ""
-		queryNames := names
-		if q.Level != "" {
-			queryNames = map[string]string{"#pk": "pk", "#sk": "sk", "#level": "level"}
-			filterExpr = "#level = :level"
-			values[":level"] = sAttr(q.Level)
-		}
-		var startKey map[string]types.AttributeValue
-		if i == startIndex && cursor != nil && cursor.SK != "" {
-			startKey = map[string]types.AttributeValue{
-				"pk": sAttr(logPartition(dayStart)),
-				"sk": sAttr(cursor.SK),
-			}
-		}
-		for {
-			remaining := q.Limit - len(items)
-			if remaining <= 0 {
-				return LogPage{Items: items, NextCursor: encodeLogCursor(day, lastLogSK(items, dayStart))}, nil
-			}
-			out, err := d.client.Query(ctx, &dynamodb.QueryInput{
-				TableName:                 aws.String(d.table),
-				KeyConditionExpression:    aws.String(keyExpr),
-				FilterExpression:          optionalString(filterExpr),
-				ExpressionAttributeNames:  queryNames,
-				ExpressionAttributeValues: values,
-				ScanIndexForward:          aws.Bool(false),
-				Limit:                     aws.Int32(int32(remaining)),
-				ExclusiveStartKey:         startKey,
-			})
-			if err != nil {
-				return LogPage{}, err
-			}
-			for _, item := range out.Items {
-				entry, err := decodeData(item, "data")
+		candidates := make([]logCandidate, 0, streamQueries*limitPerStream)
+		for _, level := range levels {
+			for shard := range logShardCount {
+				pk := fmt.Sprintf("log#%s#%s#%d", day, level, shard)
+				values := map[string]types.AttributeValue{
+					":pk": sAttr(pk),
+					":lo": sAttr(fmt.Sprintf("%0*d#", logTimestampWidth, loTime.UTC().UnixNano())),
+					":hi": sAttr(upper),
+				}
+				out, err := d.client.Query(ctx, &dynamodb.QueryInput{
+					TableName:                 aws.String(d.table),
+					KeyConditionExpression:    aws.String("#pk = :pk AND #sk BETWEEN :lo AND :hi"),
+					ExpressionAttributeNames:  names,
+					ExpressionAttributeValues: values,
+					ScanIndexForward:          aws.Bool(false),
+					Limit:                     aws.Int32(int32(limitPerStream)),
+				})
+				queriesUsed++
 				if err != nil {
 					return LogPage{}, err
 				}
-				items = append(items, entry)
+				for _, item := range out.Items {
+					sk := attrString(item, "sk")
+					if cursorActive && sk == cursor.SK {
+						continue
+					}
+					entry, err := decodeData(item, "data")
+					if err != nil {
+						return LogPage{}, err
+					}
+					candidates = append(candidates, logCandidate{sk: sk, entry: entry})
+				}
 			}
+		}
+		sort.Slice(candidates, func(a, b int) bool {
+			return candidates[a].sk > candidates[b].sk
+		})
+		lastSK := ""
+		for _, candidate := range candidates {
 			if len(items) >= q.Limit {
-				return LogPage{Items: items, NextCursor: encodeLogCursor(day, lastLogSK(items, dayStart))}, nil
-			}
-			if len(out.LastEvaluatedKey) == 0 {
 				break
 			}
-			startKey = out.LastEvaluatedKey
+			items = append(items, candidate.entry)
+			lastSK = candidate.sk
+		}
+		if len(items) >= q.Limit {
+			return LogPage{Items: items, NextCursor: encodeLogCursor(day, lastSK)}, nil
 		}
 	}
 	return LogPage{Items: items}, nil
@@ -194,28 +220,6 @@ func logDays(from, to time.Time) []string {
 func encodeLogCursor(day, sk string) string {
 	raw, _ := json.Marshal(logCursor{Day: day, SK: sk})
 	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-func lastLogSK(items []map[string]any, dayStart time.Time) string {
-	if len(items) == 0 {
-		return ""
-	}
-	last := items[len(items)-1]
-	id, _ := last["id"].(string)
-	created := dayStart
-	if raw, ok := last["created"].(string); ok {
-		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-			created = parsed.UTC()
-		}
-	}
-	return logSortKey(created, id)
-}
-
-func optionalString(v string) *string {
-	if strings.TrimSpace(v) == "" {
-		return nil
-	}
-	return aws.String(v)
 }
 
 func maxTime(a, b time.Time) time.Time {

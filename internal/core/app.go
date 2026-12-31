@@ -99,26 +99,27 @@ func (a *Actor) AuthMap() map[string]any {
 
 // App is the service layer shared by HTTP handlers and the CLI.
 type App struct {
-	st                   store.Store
-	blobs                blobstore.Store
-	realtime             *RealtimeBroker
-	mail                 mailer.Mailer
-	mailTemplates        *mailer.Templates
-	appName              string
-	appURL               string
-	appURLConfigured     bool
-	authPolicy           AuthPolicy
-	authMu               sync.Mutex
-	authRate             map[string][]time.Time
-	authCooldown         map[string]time.Time
-	settingsMu           sync.Mutex
-	settingsDefaults     Settings
-	settingsCache        *Settings
-	settingsCacheExpires time.Time
-	settingsApplied      *Settings
-	totpKey              []byte
-	otpPepper            []byte
-	otpGenerator         func(int) string
+	st                      store.Store
+	blobs                   blobstore.Store
+	realtime                *RealtimeBroker
+	mail                    mailer.Mailer
+	mailTemplates           *mailer.Templates
+	appName                 string
+	appURL                  string
+	appURLConfigured        bool
+	appURLDefaultConfigured bool
+	authPolicy              AuthPolicy
+	authMu                  sync.Mutex
+	authRate                map[string][]time.Time
+	authCooldown            map[string]time.Time
+	settingsMu              sync.Mutex
+	settingsDefaults        Settings
+	settingsCache           *Settings
+	settingsCacheExpires    time.Time
+	settingsApplied         *Settings
+	totpKey                 []byte
+	otpPepper               []byte
+	otpGenerator            func(int) string
 
 	oauth2SecretResolver func(string) string
 	oauth2RedirectURLs   []string
@@ -253,6 +254,7 @@ func (a *App) SetAppInfo(name, appURL string) {
 	if appURL != "" {
 		a.appURL = appURL
 		a.appURLConfigured = true
+		a.appURLDefaultConfigured = true
 		a.settingsDefaults.Meta.AppURL = appURL
 	}
 	a.settingsCache = nil

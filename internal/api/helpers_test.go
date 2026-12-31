@@ -18,10 +18,11 @@ import (
 )
 
 type testEnv struct {
-	t     *testing.T
-	app   *core.App
-	base  string
-	blobs *blobstore.Memory
+	t      *testing.T
+	app    *core.App
+	server *api.Server
+	base   string
+	blobs  *blobstore.Memory
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -55,10 +56,11 @@ func newEnvWithConfig(t *testing.T, cfg api.Config) *testEnv {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(func() {
 		srv.Close()
+		handler.Close()
 		cancel()
 		<-consumerDone
 	})
-	return &testEnv{t: t, app: app, base: srv.URL, blobs: blobs}
+	return &testEnv{t: t, app: app, server: handler, base: srv.URL, blobs: blobs}
 }
 
 func (e *testEnv) do(method, path, token string, body any) (int, map[string]any) {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -66,7 +67,9 @@ func (s *Server) handleLogsList(w http.ResponseWriter, r *http.Request) {
 		writeValidationFields(w, fields)
 		return
 	}
-	page, err := s.app.QueryLogs(r.Context(), core.LogQuery{
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	page, err := s.app.QueryLogs(ctx, core.LogQuery{
 		From:   from,
 		To:     to,
 		Level:  q.Get("level"),
@@ -74,6 +77,10 @@ func (s *Server) handleLogsList(w http.ResponseWriter, r *http.Request) {
 		Cursor: q.Get("cursor"),
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			writeError(w, http.StatusGatewayTimeout, "Log query timed out.", nil)
+			return
+		}
 		var verr *core.ValidationError
 		if errors.As(err, &verr) {
 			writeValidationError(w, verr)

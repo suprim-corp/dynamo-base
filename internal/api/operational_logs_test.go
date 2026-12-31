@@ -41,9 +41,20 @@ func TestLogsAPIFilterPaginationRedactionAndInvalidInput(t *testing.T) {
 		t.Fatalf("error probe missing from filtered logs: %v", page)
 	}
 
-	status, all := env.do("GET", "/api/logs?limit=200", su, nil)
-	if status != http.StatusOK {
-		t.Fatalf("GET logs all = %d %v", status, all)
+	var all map[string]any
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		status, all = env.do("GET", "/api/logs?limit=200", su, nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET logs all = %d %v", status, all)
+		}
+		if strings.Contains(toJSONString(all), `"path":"/api/collections"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("request log for /api/collections did not arrive: %v", all)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	encoded := toJSONString(all)
 	for _, secret := range []string{su, "query-secret-probe"} {

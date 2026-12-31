@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
@@ -16,10 +17,16 @@ import (
 
 // Server is the HTTP handler for the service.
 type Server struct {
-	app     *core.App
-	mux     *http.ServeMux
-	cfg     Config
-	handler http.Handler
+	app        *core.App
+	mux        *http.ServeMux
+	cfg        Config
+	handler    http.Handler
+	logQueue   chan map[string]any
+	logStop    chan struct{}
+	logDone    chan struct{}
+	logMu      sync.RWMutex
+	logStopped bool
+	closeOnce  sync.Once
 }
 
 // New constructs a Server with default configuration.
@@ -41,9 +48,29 @@ func NewWithConfig(app *core.App, cfg Config) (*Server, error) {
 		app.SetHTTPDefaults(normalized.AllowedOrigins, normalized.AllowCredentials, normalized.MaxBodyBytes, normalized.MaxUploadBodyBytes)
 	}
 	s := &Server{app: app, mux: http.NewServeMux(), cfg: normalized}
+	if app != nil {
+		s.logQueue = make(chan map[string]any, 256)
+		s.logStop = make(chan struct{})
+		s.logDone = make(chan struct{})
+		go s.runLogWorker()
+	}
 	s.routes()
 	s.handler = s.requestLogMiddleware(securityHeadersMiddleware(s.corsMiddleware(s.bodyLimitMiddleware(s.mux))))
 	return s, nil
+}
+
+// Close stops the asynchronous request-log worker and drains queued logs.
+func (s *Server) Close() {
+	if s.logQueue == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		s.logMu.Lock()
+		s.logStopped = true
+		close(s.logStop)
+		s.logMu.Unlock()
+		<-s.logDone
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +226,8 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 		writeError(w, http.StatusForbidden, "Only superusers can perform this action.", nil)
 	case errors.Is(err, core.ErrRecordModified):
 		writeError(w, http.StatusConflict, "The record was modified concurrently. Retry the request.", nil)
+	case errors.Is(err, core.ErrConflict):
+		writeError(w, http.StatusConflict, "The resource was modified concurrently. Retry the request.", nil)
 	case errors.Is(err, core.ErrNotFound):
 		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
 	case errors.Is(err, core.ErrAuth):
@@ -206,6 +235,9 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 			"identity": fieldError("Failed to authenticate."),
 		})
 	default:
+		if state := requestLogStateFromContext(r.Context()); state != nil {
+			state.setError(sanitizeErrorForLog(err))
+		}
 		writeError(w, http.StatusInternalServerError, "Something went wrong while processing your request.", nil)
 	}
 }

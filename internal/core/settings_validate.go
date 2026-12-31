@@ -6,6 +6,10 @@ import (
 )
 
 func applySettingsPatch(s *Settings, patch map[string]any) ([]string, error) {
+	return applySettingsPatchWithOptions(s, patch, true)
+}
+
+func applySettingsPatchWithOptions(s *Settings, patch map[string]any, checkCross bool) ([]string, error) {
 	verr := newValidationError()
 	changed := make([]string, 0)
 	if patch == nil {
@@ -48,7 +52,7 @@ func applySettingsPatch(s *Settings, patch map[string]any) ([]string, error) {
 	if !verr.empty() {
 		return nil, verr
 	}
-	if containsString(s.CORS.AllowedOrigins, "*") && s.CORS.AllowCredentials {
+	if checkCross && containsString(s.CORS.AllowedOrigins, "*") && s.CORS.AllowCredentials {
 		verr.add("cors.allowCredentials", "Wildcard origin cannot be combined with credentials.")
 		return nil, verr
 	}

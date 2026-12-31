@@ -93,8 +93,9 @@ type Store interface {
 	EnsureTable(ctx context.Context) error
 
 	GetSettings(ctx context.Context) (map[string]any, error)
+	GetSettingsWithRev(ctx context.Context) (map[string]any, string, error)
 	PutSettings(ctx context.Context, settings map[string]any) error
-	PutSettingsWithLog(ctx context.Context, settings, entry map[string]any, created, expires time.Time) error
+	PutSettingsWithLog(ctx context.Context, settings, entry map[string]any, created, expires time.Time, expectedRev string) error
 	PutLog(ctx context.Context, entry map[string]any, created, expires time.Time) error
 	QueryLogs(ctx context.Context, query LogQuery) (LogPage, error)
 	GetBackupStatus(ctx context.Context) (BackupStatus, error)

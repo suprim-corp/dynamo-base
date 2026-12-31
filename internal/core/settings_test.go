@@ -73,6 +73,50 @@ func TestSettingsUpdateAppliesRuntimeAndPersistsOverrides(t *testing.T) {
 	}
 }
 
+func TestSettingsSelfHealInvalidStoredOverridesAndAppURLFlag(t *testing.T) {
+	d := testdynamo.New(t, "dynamo_base_core_settings_heal")
+	app := New(d)
+	app.SetHTTPDefaults([]string{}, true, 4<<20, 16<<20)
+	ctx := context.Background()
+	defaults, err := app.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings defaults: %v", err)
+	}
+	if app.AppURL() != defaults.Meta.AppURL || app.AppURLConfigured() {
+		t.Fatalf("built-in app URL reported configured: url=%q configured=%v", app.AppURL(), app.AppURLConfigured())
+	}
+	if err := d.PutSettings(ctx, map[string]any{
+		"cors": map[string]any{"allowedOrigins": []any{"*"}},
+	}); err != nil {
+		t.Fatalf("store invalid override: %v", err)
+	}
+	settings, err := app.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings with incompatible override: %v", err)
+	}
+	if len(settings.CORS.AllowedOrigins) != 0 || !settings.CORS.AllowCredentials {
+		t.Fatalf("incompatible override not ignored: %+v", settings.CORS)
+	}
+	actor := &Actor{IsSuperuser: true}
+	updated, err := app.UpdateSettings(ctx, map[string]any{
+		"cors": map[string]any{"allowedOrigins": []any{"https://healed.example"}},
+	}, actor)
+	if err != nil {
+		t.Fatalf("self-heal UpdateSettings: %v", err)
+	}
+	if len(updated.CORS.AllowedOrigins) != 1 || updated.CORS.AllowedOrigins[0] != "https://healed.example" {
+		t.Fatalf("healed origins = %+v", updated.CORS)
+	}
+	if _, err := app.UpdateSettings(ctx, map[string]any{
+		"meta": map[string]any{"appURL": "https://configured.example"},
+	}, actor); err != nil {
+		t.Fatalf("set appURL: %v", err)
+	}
+	if app.AppURL() != "https://configured.example" || !app.AppURLConfigured() {
+		t.Fatalf("configured app URL flag = %q %v", app.AppURL(), app.AppURLConfigured())
+	}
+}
+
 func TestSettingsPatchValidation(t *testing.T) {
 	app := New(nil)
 	ctx := context.Background()

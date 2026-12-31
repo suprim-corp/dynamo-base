@@ -595,32 +595,46 @@ Auth collections can enable OAuth2 providers with the `oauth2` option:
   (including wildcard CORS with credentials, zero limits or auth values, and
   non-positive retention) are rejected atomically.
 - Environment variables seed defaults; only fields different from defaults are
-  persisted as a single DynamoDB settings item. Updates apply immediately to
-  CORS preflight, request body limits, logging, app email/TOTP metadata and auth
-  policy, and other instances reload them after the 5-second cache TTL. Each
-  update writes an audit log entry naming changed settings.
-- Structured request logs are emitted as JSON slog lines and stored in the
-  table with partition `log#<UTC date>` and TTL attribute `expiresAt`. Request
-  logs contain method, path (no query string), status, duration, client IP and
-  request id; authorization headers, cookies, request bodies and query strings
-  are never logged. `/api/health` and `/api/logs` requests are not persisted to
-  avoid noise and self-recursion. `DYNAMO_BASE_LOGS_ENABLED=false` stops regular
-  request logs; settings audit entries are still written. Retention is bounded
-  by `logs.retentionDays` (1-365, default 30) through DynamoDB TTL.
+  persisted as a single DynamoDB settings item with a revision attribute.
+  Updates use a transactional settings+audit write with a revision condition
+  (CAS) and retry disjoint concurrent updates; conflicting updates return
+  `409`. Invalid persisted overrides caused by changed env defaults are ignored
+  safely so runtime CORS never uses wildcard plus credentials, and a later
+  PATCH rewrites the stored item. Updates apply immediately to CORS preflight,
+  request body limits, logging, app email/TOTP metadata and auth policy, and
+  other instances reload them after the 5-second cache TTL.
+- Structured request logs are emitted as JSON slog lines and queued to a
+  bounded 256-entry asynchronous worker drained on `Server.Close()`/shutdown;
+  a full queue drops the log with a warning instead of blocking responses.
+  Items use sharded partitions `log#<UTC date>#<level>#<shard>` with TTL
+  attribute `expiresAt`. Request logs contain method, path (no query string),
+  status, duration, client IP, request id and a sanitized 500 cause; authorization
+  headers, cookies, request bodies and query strings are never logged.
+  `/api/health` and `/api/logs` requests are not persisted to avoid noise and
+  self-recursion. `DYNAMO_BASE_LOGS_ENABLED=false` stops regular request logs;
+  settings audit entries are still written. Retention is bounded by
+  `logs.retentionDays` (1-365, default 30) through DynamoDB TTL.
 - `GET /api/logs` supports `level` (`debug`, `info`, `warn`, `error`), `from`,
   `to` (RFC3339, default last 7 days, maximum span 90 days), `limit` (1-200,
-  default 50) and opaque `cursor` pagination, newest first.
-- `GET /api/backups` returns live `DescribeContinuousBackups` and `ListBackups`
-  metadata: PITR status, earliest/latest restorable timestamps and on-demand
-  backup summaries. On DynamoDB Local these AWS APIs are unavailable and the
-  response reports `supported: false` with an explanatory message. The app
-  enables PITR and log TTL during table setup; use
-  `dynamodb:UpdateContinuousBackups`, `dynamodb:DescribeContinuousBackups`,
-  `dynamodb:UpdateTimeToLive`, `dynamodb:DescribeTimeToLive` and
-  `dynamodb:ListBackups` permissions for the runtime role when it owns table
-  initialization. Restore is performed with AWS DynamoDB PITR or on-demand
-  backups into a new table, validated, then selected with `DYNAMO_BASE_TABLE`;
-  in-app export/restore is intentionally not implemented.
+  default 50) and opaque `cursor` pagination, newest first. Level filtering is
+  part of the partition key; a request performs at most 64 DynamoDB stream
+  queries across day/level/shard partitions, returns a partial page with a
+  valid continuation cursor when that budget is reached, and uses a bounded
+  batch per stream.
+- `GET /api/backups` returns live `DescribeContinuousBackups` and paginated
+  `ListBackups` metadata: PITR status, earliest/latest restorable timestamps and
+  all on-demand backup summaries. On DynamoDB Local these AWS APIs are
+  unavailable and the response reports `supported: false` with an explanatory
+  message. The app enables PITR and log TTL during table setup; transitional
+  TTL states wait up to one hour, transient PITR post-create errors retry, and
+  `AccessDenied` for runtime roles is logged and skipped instead of blocking
+  startup. Use `dynamodb:UpdateContinuousBackups`,
+  `dynamodb:DescribeContinuousBackups`, `dynamodb:UpdateTimeToLive`,
+  `dynamodb:DescribeTimeToLive` and `dynamodb:ListBackups` permissions for the
+  runtime role when it owns table initialization. Restore is performed with
+  AWS DynamoDB PITR or on-demand backups into a new table, validated, then
+  selected with `DYNAMO_BASE_TABLE`; in-app export/restore is intentionally not
+  implemented.
 
 ## Known limitations and next steps
 
@@ -689,10 +703,10 @@ These are deliberate for the first version and are the places to optimize next:
   two built-in methods.
 - **Operational settings/logs/backups:** settings store only non-secret
   overrides (secrets stay in environment variables); settings changes are cached
-  for up to 5 seconds per instance. Request logs are written best-effort by the
-  middleware (Dynamo failures do not fail the response) and bounded by DynamoDB
-  TTL (TTL deletion is asynchronous). Backups expose metadata only; restore and
-  export remain AWS-side operations.
+  for up to 5 seconds per instance. Request logs use a bounded async queue
+  (dropping on overflow) and are bounded by DynamoDB TTL (TTL deletion is
+  asynchronous); log queries cap DynamoDB work per request and page via cursor.
+  Backups expose metadata only; restore and export remain AWS-side operations.
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
   JS/Go hooks, cron, view collections, serving the PocketBase admin UI, and a

@@ -34,6 +34,26 @@ func TestSettingsPersistence(t *testing.T) {
 	if cors["allowCredentials"] != true {
 		t.Fatalf("settings = %v", got)
 	}
+	got, rev, err := d.GetSettingsWithRev(ctx)
+	if err != nil || rev == "" || got["cors"] == nil {
+		t.Fatalf("GetSettingsWithRev = %v rev=%q err=%v", got, rev, err)
+	}
+	entry := map[string]any{"id": "audit_1", "level": "info", "message": "settings changed"}
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	if err := d.PutSettingsWithLog(ctx, map[string]any{"logs": map[string]any{"retentionDays": float64(5)}}, entry, now, now.Add(time.Hour), "wrong-rev"); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("PutSettingsWithLog wrong rev = %v, want ErrConflict", err)
+	}
+	if err := d.PutSettingsWithLog(ctx, map[string]any{"logs": map[string]any{"retentionDays": float64(5)}}, entry, now, now.Add(time.Hour), rev); err != nil {
+		t.Fatalf("PutSettingsWithLog correct rev: %v", err)
+	}
+	got, err = d.GetSettings(ctx)
+	if err != nil || got["logs"] == nil {
+		t.Fatalf("updated settings = %v err=%v", got, err)
+	}
+	logs, err := d.QueryLogs(ctx, store.LogQuery{From: now.Add(-time.Minute), To: now.Add(time.Minute), Limit: 10})
+	if err != nil || len(logs.Items) != 1 || logs.Items[0]["message"] != "settings changed" {
+		t.Fatalf("audit log = %v err=%v", logs, err)
+	}
 	if err := d.PutSettings(ctx, map[string]any{}); err != nil {
 		t.Fatalf("PutSettings empty: %v", err)
 	}
@@ -124,6 +144,19 @@ func TestLogsQueriesPaginationAndTTL(t *testing.T) {
 		if _, ok := item["data"].(*types.AttributeValueMemberM); !ok {
 			t.Fatalf("log item missing data map: %v", item)
 		}
+	}
+}
+
+func TestLogsQueryBudgetReturnsContinuationCursor(t *testing.T) {
+	d := newAuthTokenStore(t)
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 20, 23, 59, 59, 0, time.UTC)
+	page, err := d.QueryLogs(context.Background(), store.LogQuery{From: from, To: to, Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryLogs across many empty days: %v", err)
+	}
+	if page.NextCursor == "" {
+		t.Fatalf("expected bounded partial-page cursor, got %+v", page)
 	}
 }
 

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
+
+const logQueueSize = 256
 
 type statusRecorder struct {
 	http.ResponseWriter
@@ -38,8 +41,30 @@ func (w *statusRecorder) Flush() {
 	}
 }
 
-func (w *statusRecorder) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+type requestLogContextKey struct{}
+
+type requestLogState struct {
+	mu  sync.Mutex
+	err string
+}
+
+func (s *requestLogState) setError(value string) {
+	s.mu.Lock()
+	s.err = value
+	s.mu.Unlock()
+}
+
+func (s *requestLogState) Error() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+func requestLogStateFromContext(ctx context.Context) *requestLogState {
+	state, _ := ctx.Value(requestLogContextKey{}).(*requestLogState)
+	return state
 }
 
 func (s *Server) requestLogMiddleware(next http.Handler) http.Handler {
@@ -47,8 +72,9 @@ func (s *Server) requestLogMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 		requestID := newRequestID()
 		w.Header().Set("X-Request-Id", requestID)
+		state := &requestLogState{}
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), requestLogContextKey{}, state)))
 		elapsed := time.Since(start)
 		if skipRequestLog(r.URL.Path) {
 			return
@@ -69,6 +95,9 @@ func (s *Server) requestLogMiddleware(next http.Handler) http.Handler {
 			"requestId":  requestID,
 			"clientIp":   s.clientIP(r),
 		}
+		if errText := state.Error(); errText != "" {
+			entry["error"] = errText
+		}
 		attrs := []any{
 			"requestId", requestID,
 			"method", r.Method,
@@ -76,19 +105,59 @@ func (s *Server) requestLogMiddleware(next http.Handler) http.Handler {
 			"status", rec.status,
 			"durationMs", entry["durationMs"],
 		}
+		if errText, _ := entry["error"].(string); errText != "" {
+			attrs = append(attrs, "error", errText)
+		}
 		if level == "error" {
 			s.cfg.Logger.Error(message, attrs...)
 		} else {
 			s.cfg.Logger.Info(message, attrs...)
 		}
-		if s.app != nil {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
-			if err := s.app.RecordLog(ctx, entry); err != nil {
-				s.cfg.Logger.Error("failed to persist request log", "requestId", requestID, "error", err)
-			}
-			cancel()
-		}
+		s.enqueueRequestLog(entry)
 	})
+}
+
+func (s *Server) enqueueRequestLog(entry map[string]any) {
+	s.logMu.RLock()
+	defer s.logMu.RUnlock()
+	if s.logQueue == nil || s.logStopped {
+		return
+	}
+	select {
+	case s.logQueue <- entry:
+	default:
+		s.cfg.Logger.Warn("request log dropped: queue full", "requestId", entry["requestId"])
+	}
+}
+
+func (s *Server) runLogWorker() {
+	defer close(s.logDone)
+	for {
+		select {
+		case entry := <-s.logQueue:
+			s.persistRequestLog(entry)
+		case <-s.logStop:
+			for {
+				select {
+				case entry := <-s.logQueue:
+					s.persistRequestLog(entry)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) persistRequestLog(entry map[string]any) {
+	if s.app == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.app.RecordLog(ctx, entry); err != nil {
+		s.cfg.Logger.Error("failed to persist request log", "requestId", entry["requestId"], "error", err)
+	}
 }
 
 func skipRequestLog(path string) bool {
@@ -101,4 +170,16 @@ func newRequestID() string {
 		return fmt.Sprintf("req%d", time.Now().UnixNano())
 	}
 	return "req_" + hex.EncodeToString(buf[:])
+}
+
+func sanitizeErrorForLog(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	runes := []rune(text)
+	if len(runes) > 500 {
+		text = string(runes[:500])
+	}
+	return text
 }

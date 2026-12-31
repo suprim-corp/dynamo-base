@@ -157,12 +157,7 @@ func (a *App) GetSettings(ctx context.Context) (Settings, error) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return Settings{}, err
 	}
-	effective := cloneSettings(defaults)
-	if len(overrides) > 0 {
-		if _, err := applySettingsPatch(&effective, overrides); err != nil {
-			return Settings{}, err
-		}
-	}
+	effective := applyStoredOverrides(defaults, overrides)
 	a.settingsMu.Lock()
 	cached := cloneSettings(effective)
 	a.settingsCache = &cached
@@ -193,7 +188,7 @@ func (a *App) applyRuntimeSettings(s Settings) {
 	a.settingsMu.Lock()
 	a.appName = s.Meta.AppName
 	a.appURL = s.Meta.AppURL
-	a.appURLConfigured = true
+	a.appURLConfigured = a.appURLDefaultConfigured || s.Meta.AppURL != defaultAppURL
 	a.settingsMu.Unlock()
 	a.applyAuthSettings(s.Auth)
 }

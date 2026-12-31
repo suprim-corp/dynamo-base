@@ -215,6 +215,7 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer handler.Close()
 
 	srv := &http.Server{
 		Addr:              *httpAddr,
