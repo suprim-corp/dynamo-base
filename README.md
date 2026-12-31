@@ -604,8 +604,9 @@ Auth collections can enable OAuth2 providers with the `oauth2` option:
   request body limits, logging, app email/TOTP metadata and auth policy, and
   other instances reload them after the 5-second cache TTL.
 - Structured request logs are emitted as JSON slog lines and queued to a
-  bounded 256-entry asynchronous worker drained on `Server.Close()`/shutdown;
-  a full queue drops the log with a warning instead of blocking responses.
+  bounded 256-entry asynchronous worker drained on `Server.Close()`/shutdown
+  with a 3-second total drain budget; a full queue drops the log with a warning
+  instead of blocking responses.
   Items use sharded partitions `log#<UTC date>#<level>#<shard>` with TTL
   attribute `expiresAt`. Request logs contain method, path (no query string),
   status, duration, client IP, request id and a sanitized 500 cause; authorization

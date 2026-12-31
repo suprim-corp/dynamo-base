@@ -12,6 +12,8 @@ import (
 )
 
 const logQueueSize = 256
+const logDrainTimeout = 3 * time.Second
+const logPersistTimeout = 2 * time.Second
 
 type statusRecorder struct {
 	http.ResponseWriter
@@ -131,16 +133,30 @@ func (s *Server) enqueueRequestLog(entry map[string]any) {
 }
 
 func (s *Server) runLogWorker() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.setLogCancel(cancel)
+	defer cancel()
 	defer close(s.logDone)
 	for {
 		select {
 		case entry := <-s.logQueue:
-			s.persistRequestLog(entry)
+			s.persistRequestLog(ctx, entry, logPersistTimeout)
 		case <-s.logStop:
+			s.logMu.RLock()
+			deadline := s.logDrainDeadline
+			s.logMu.RUnlock()
 			for {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					return
+				}
 				select {
 				case entry := <-s.logQueue:
-					s.persistRequestLog(entry)
+					timeout := logPersistTimeout
+					if remaining < timeout {
+						timeout = remaining
+					}
+					s.persistRequestLog(ctx, entry, timeout)
 				default:
 					return
 				}
@@ -149,11 +165,11 @@ func (s *Server) runLogWorker() {
 	}
 }
 
-func (s *Server) persistRequestLog(entry map[string]any) {
+func (s *Server) persistRequestLog(base context.Context, entry map[string]any, timeout time.Duration) {
 	if s.app == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	if err := s.app.RecordLog(ctx, entry); err != nil {
 		s.cfg.Logger.Error("failed to persist request log", "requestId", entry["requestId"], "error", err)

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
@@ -17,16 +19,18 @@ import (
 
 // Server is the HTTP handler for the service.
 type Server struct {
-	app        *core.App
-	mux        *http.ServeMux
-	cfg        Config
-	handler    http.Handler
-	logQueue   chan map[string]any
-	logStop    chan struct{}
-	logDone    chan struct{}
-	logMu      sync.RWMutex
-	logStopped bool
-	closeOnce  sync.Once
+	app              *core.App
+	mux              *http.ServeMux
+	cfg              Config
+	handler          http.Handler
+	logQueue         chan map[string]any
+	logStop          chan struct{}
+	logDone          chan struct{}
+	logCancel        context.CancelFunc
+	logDrainDeadline time.Time
+	logMu            sync.RWMutex
+	logStopped       bool
+	closeOnce        sync.Once
 }
 
 // New constructs a Server with default configuration.
@@ -65,12 +69,38 @@ func (s *Server) Close() {
 		return
 	}
 	s.closeOnce.Do(func() {
+		deadline := time.Now().Add(logDrainTimeout)
 		s.logMu.Lock()
 		s.logStopped = true
+		s.logDrainDeadline = deadline
 		close(s.logStop)
 		s.logMu.Unlock()
-		<-s.logDone
+		select {
+		case <-s.logDone:
+		case <-time.After(logDrainTimeout + 250*time.Millisecond):
+			s.cancelLogWorker()
+			select {
+			case <-s.logDone:
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+		s.cancelLogWorker()
 	})
+}
+
+func (s *Server) cancelLogWorker() {
+	s.logMu.RLock()
+	cancel := s.logCancel
+	s.logMu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Server) setLogCancel(cancel context.CancelFunc) {
+	s.logMu.Lock()
+	s.logCancel = cancel
+	s.logMu.Unlock()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

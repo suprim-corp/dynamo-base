@@ -94,8 +94,8 @@ func (d *Dynamo) PutSettingsWithLog(ctx context.Context, settings, entry map[str
 	}
 	put := &types.Put{TableName: aws.String(d.table), Item: settingsItem}
 	if expectedRev == "" {
-		put.ConditionExpression = aws.String("attribute_not_exists(#pk)")
-		put.ExpressionAttributeNames = map[string]string{"#pk": "pk"}
+		put.ConditionExpression = aws.String("attribute_not_exists(#pk) OR (attribute_exists(#pk) AND attribute_not_exists(#rev))")
+		put.ExpressionAttributeNames = map[string]string{"#pk": "pk", "#rev": "rev"}
 	} else {
 		put.ConditionExpression = aws.String("#rev = :rev")
 		put.ExpressionAttributeNames = map[string]string{"#rev": "rev"}

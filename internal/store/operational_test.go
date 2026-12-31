@@ -54,6 +54,26 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil || len(logs.Items) != 1 || logs.Items[0]["message"] != "settings changed" {
 		t.Fatalf("audit log = %v err=%v", logs, err)
 	}
+	raw := testdynamo.RawClient(t)
+	if _, err := raw.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(d.TableName()),
+		Key: map[string]types.AttributeValue{
+			"pk": &types.AttributeValueMemberS{Value: "settings#singleton"},
+			"sk": &types.AttributeValueMemberS{Value: "meta"},
+		},
+		UpdateExpression:         aws.String("REMOVE #rev"),
+		ExpressionAttributeNames: map[string]string{"#rev": "rev"},
+	}); err != nil {
+		t.Fatalf("remove settings rev: %v", err)
+	}
+	legacyData, legacyRev, err := d.GetSettingsWithRev(ctx)
+	if err != nil || legacyData == nil || legacyRev != "" {
+		t.Fatalf("legacy settings = %v rev=%q err=%v", legacyData, legacyRev, err)
+	}
+	legacyEntry := map[string]any{"id": "audit_2", "level": "info", "message": "legacy updated"}
+	if err := d.PutSettingsWithLog(ctx, map[string]any{"logs": map[string]any{"retentionDays": float64(9)}}, legacyEntry, now, now.Add(time.Hour), ""); err != nil {
+		t.Fatalf("PutSettingsWithLog legacy item: %v", err)
+	}
 	if err := d.PutSettings(ctx, map[string]any{}); err != nil {
 		t.Fatalf("PutSettings empty: %v", err)
 	}
