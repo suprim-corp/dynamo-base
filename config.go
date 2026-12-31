@@ -111,3 +111,15 @@ func loadTOTPKey() ([]byte, error) {
 	}
 	return key, nil
 }
+
+func loadAuthPepper() ([]byte, error) {
+	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_AUTH_PEPPER"))
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := core.ParseTOTPKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DYNAMO_BASE_AUTH_PEPPER: %w", err)
+	}
+	return key, nil
+}

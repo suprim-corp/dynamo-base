@@ -59,12 +59,19 @@ func (a *App) AuthWithPassword(ctx context.Context, col map[string]any, identity
 
 // AuthWithPasswordWithMFA is AuthWithPassword with an optional second-factor
 // MFA challenge id. A different second method must complete the challenge.
-func (a *App) AuthWithPasswordWithMFA(ctx context.Context, col map[string]any, identity, password, mfaID string) (string, map[string]any, error) {
+func (a *App) AuthWithPasswordWithMFA(ctx context.Context, col map[string]any, identity, password, mfaID string, clientIP ...string) (string, map[string]any, error) {
 	if !collectionIsAuth(col) {
 		return "", nil, ErrNotFound
 	}
 	if !passwordAuthEnabled(col) {
 		return "", nil, ErrAuth
+	}
+	ip := "unknown"
+	if len(clientIP) > 0 && clientIP[0] != "" {
+		ip = clientIP[0]
+	}
+	if err := a.checkAuthRate("auth-with-password", ip); err != nil {
+		return "", nil, err
 	}
 
 	records, err := a.st.ListRecords(ctx, collectionID(col))
@@ -89,6 +96,9 @@ func (a *App) AuthWithPasswordWithMFA(ctx context.Context, col map[string]any, i
 		if hash == "" {
 			// comparable work to reduce user enumeration timing
 			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
+		}
+		if mfaID != "" {
+			a.registerMFAFailure(ctx, col, mfaID)
 		}
 		return "", nil, ErrAuth
 	}

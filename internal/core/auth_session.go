@@ -153,6 +153,27 @@ func (a *App) loadMFAChallenge(ctx context.Context, col, rec map[string]any, cur
 	return item, hash, nil
 }
 
+func (a *App) registerMFAFailure(ctx context.Context, col map[string]any, mfaID string) {
+	mfaID = strings.TrimSpace(mfaID)
+	if mfaID == "" {
+		return
+	}
+	rid, hash, err := parseAuthTokenValue(mfaID)
+	if err != nil || rid == "" {
+		return
+	}
+	cid := collectionID(col)
+	item, err := a.st.GetAuthToken(ctx, cid, rid, authTokenTypeMFA)
+	if err != nil {
+		return
+	}
+	if strVal(item, "collectionId") != cid || strVal(item, "recordId") != rid ||
+		strVal(item, "type") != authTokenTypeMFA || strVal(item, "tokenHash") != hash {
+		return
+	}
+	_, _ = a.bumpTokenAttempts(ctx, col, rid, authTokenTypeMFA, hash)
+}
+
 func (a *App) consumeMFAChallenge(ctx context.Context, col, rec map[string]any, currentMethod, mfaID string) error {
 	_, hash, err := a.loadMFAChallenge(ctx, col, rec, currentMethod, mfaID)
 	if err != nil {

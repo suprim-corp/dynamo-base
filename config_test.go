@@ -77,6 +77,20 @@ func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 }
 
 func TestLoadTOTPKey(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_AUTH_PEPPER", "")
+	pepper, err := loadAuthPepper()
+	if err != nil || pepper != nil {
+		t.Fatalf("empty pepper = %v err=%v", pepper, err)
+	}
+	t.Setenv("DYNAMO_BASE_AUTH_PEPPER", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	pepper, err = loadAuthPepper()
+	if err != nil || len(pepper) != 32 {
+		t.Fatalf("hex pepper len=%d err=%v", len(pepper), err)
+	}
+	t.Setenv("DYNAMO_BASE_AUTH_PEPPER", "bad")
+	if _, err := loadAuthPepper(); err == nil {
+		t.Fatal("expected invalid pepper error")
+	}
 	t.Setenv("DYNAMO_BASE_TOTP_KEY", "")
 	key, err := loadTOTPKey()
 	if err != nil || key != nil {

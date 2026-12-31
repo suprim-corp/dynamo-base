@@ -33,6 +33,7 @@ var (
 	ErrInvalidMFA         = errors.New("invalid or expired MFA session")
 	ErrMFADifferentMethod = errors.New("a different authentication method is required")
 	ErrTOTPNotConfigured  = errors.New("TOTP is not configured")
+	ErrOTPNotConfigured   = errors.New("OTP is not configured")
 )
 
 // MFARequiredError is returned after a valid first authentication factor when
@@ -103,6 +104,7 @@ type App struct {
 	authRate      map[string][]time.Time
 	authCooldown  map[string]time.Time
 	totpKey       []byte
+	otpPepper     []byte
 	otpGenerator  func(int) string
 }
 
@@ -147,6 +149,16 @@ func (a *App) SetTOTPKey(key []byte) {
 // TOTPConfigured reports whether TOTP secret encryption is configured.
 func (a *App) TOTPConfigured() bool {
 	return len(a.totpKey) == 32
+}
+
+// SetOTPPepper configures the server-side key used to HMAC OTP codes at rest.
+func (a *App) SetOTPPepper(pepper []byte) {
+	a.otpPepper = append([]byte(nil), pepper...)
+}
+
+// OTPConfigured reports whether OTP code hashing key material is configured.
+func (a *App) OTPConfigured() bool {
+	return len(a.otpPepper) >= 32
 }
 
 // SetOTPGenerator overrides the numeric OTP generator (tests and tooling).

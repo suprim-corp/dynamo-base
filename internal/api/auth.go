@@ -44,7 +44,7 @@ func (s *Server) handleAuthWithPassword(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	token, rec, err := s.app.AuthWithPasswordWithMFA(r.Context(), col, identity, password, mfaID)
+	token, rec, err := s.app.AuthWithPasswordWithMFA(r.Context(), col, identity, password, mfaID, s.clientIP(r))
 	s.writeAuthResult(w, r, token, rec, err, "Failed to authenticate.")
 }
 

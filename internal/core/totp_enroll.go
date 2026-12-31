@@ -61,10 +61,10 @@ func (a *App) EnrollTOTP(ctx context.Context, col map[string]any, actor *Actor, 
 	if err != nil {
 		return "", "", err
 	}
-	if err := verifyCurrentPassword(rec, password); err != nil {
+	if err := a.checkAuthRate("totp-enroll", clientIP); err != nil {
 		return "", "", err
 	}
-	if err := a.checkAuthRate("totp-enroll", clientIP); err != nil {
+	if err := verifyCurrentPassword(rec, password); err != nil {
 		return "", "", err
 	}
 	cid := collectionID(col)
@@ -192,10 +192,10 @@ func (a *App) DisableTOTP(ctx context.Context, col map[string]any, actor *Actor,
 	if err != nil {
 		return err
 	}
-	if err := verifyCurrentPassword(rec, password); err != nil {
+	if err := a.checkAuthRate("totp-disable", clientIP); err != nil {
 		return err
 	}
-	if err := a.checkAuthRate("totp-disable", clientIP); err != nil {
+	if err := verifyCurrentPassword(rec, password); err != nil {
 		return err
 	}
 	cid := collectionID(col)

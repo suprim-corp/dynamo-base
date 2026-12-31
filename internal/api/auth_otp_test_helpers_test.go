@@ -20,6 +20,7 @@ func newOTPAPIEnv(t *testing.T, policy core.AuthPolicy) *emailAPIEnv {
 	t.Helper()
 	env := newEmailAPIEnv(t, policy)
 	env.app.SetTOTPKey(apiTestTOTPKey)
+	env.app.SetOTPPepper([]byte("0123456789abcdef0123456789abcdef"))
 	env.app.SetOTPGenerator(func(int) string { return "24681357" })
 	return env
 }

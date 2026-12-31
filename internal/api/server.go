@@ -157,6 +157,8 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, 
 		writeError(w, http.StatusBadRequest, "A different authentication method is required.", nil)
 	case errors.Is(err, core.ErrTOTPNotConfigured):
 		writeError(w, http.StatusServiceUnavailable, "TOTP is not configured.", nil)
+	case errors.Is(err, core.ErrOTPNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "OTP is not configured.", nil)
 	case errors.Is(err, core.ErrInvalidToken):
 		writeError(w, http.StatusBadRequest, "Failed to verify token.", map[string]any{
 			"token": map[string]any{

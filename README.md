@@ -461,15 +461,19 @@ OTP sign-in:
 
 1. `request-otp` with `{email}` returns `{otpId}`. A numeric code is emailed via
    the configured mailer (default template `otp.subject.txt`/`otp.text.txt`
-   with `.OTP` and `.OTPID`). Unknown emails get a dummy `otpId` and no mail;
-   mail delivery failure also returns `200` with a dummy `otpId` and removes
-   the token. The per-record cooldown returns the existing `otpId` while the
-   cooldown is active.
+   with `.OTP` and `.OTPID`). OTP requires `DYNAMO_BASE_AUTH_PEPPER` (32-byte
+   base64/hex key) and returns `503` when it is missing. Unknown emails get a
+   dummy `otpId` and no mail; mail delivery failure also returns `200` with a
+   dummy `otpId` and removes the token. The per-record cooldown returns the
+   existing `otpId` while the cooldown is active.
 2. `auth-with-otp` with `{otpId, password}` where `password` is the code. Codes
-   are stored as SHA-256 hashes, expire after `otp.duration`, are consumed
-   atomically, and allow at most `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`
-   failures (default 5) before the challenge is deleted. A successful email OTP
-   matching the record email marks `verified=true`.
+   are stored as keyed HMAC-SHA256 hashes using the pepper, expire after
+   `otp.duration`, are consumed atomically, and allow at most
+   `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS` failures (default 5) before the
+   challenge is deleted. A successful email OTP matching the record email marks
+   `verified=true`. Failed second-factor OTP attempts also count against the
+   `mfaId` challenge; an invalid/expired challenge is checked before consuming
+   the OTP.
 3. When MFA is required, the first factor (`auth-with-password` or
    `auth-with-otp`) returns `401 {"mfaId":"..."}`. Complete the challenge with
    a different method by sending `mfaId` in the body or query:
@@ -607,6 +611,7 @@ These are deliberate for the first version and are the places to optimize next:
 | `DYNAMO_BASE_AUTH_COOLDOWN_SECONDS`           | `60`          | resend cooldown per email/record and flow                                                               |
 | `DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE`      | `20`          | auth email request attempts per IP per minute                                                           |
 | `DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS`     | `5`           | maximum failures per OTP, MFA or TOTP challenge                                                          |
+| `DYNAMO_BASE_AUTH_PEPPER`                     | empty         | base64 or hex 32-byte key HMAC-ing OTP codes at rest; empty disables OTP with `503`                      |
 | `DYNAMO_BASE_TOTP_KEY`                        | empty         | base64 or hex 32-byte key encrypting TOTP secrets at rest; empty disables TOTP with `503`                |
 
 The table is created automatically (on-demand billing, `gsi1`, DynamoDB

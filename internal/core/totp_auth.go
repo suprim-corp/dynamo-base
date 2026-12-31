@@ -23,48 +23,57 @@ func (a *App) loadActiveTOTP(ctx context.Context, cid, rid string) (map[string]a
 	return item, nil
 }
 
-func (a *App) verifyAndConsumeTOTP(ctx context.Context, cid, rid, code string) (map[string]any, error) {
+func (a *App) verifyTOTPStep(ctx context.Context, cid, rid, code string) (string, int64, error) {
 	active, err := a.loadActiveTOTP(ctx, cid, rid)
 	if err != nil {
-		return nil, err
+		return "", 0, err
 	}
-	plain, err := decryptTOTPSecret(a.totpKey, strVal(active, "encryptedSecret"), totpAAD(cid, rid))
+	encrypted := strVal(active, "encryptedSecret")
+	plain, err := decryptTOTPSecret(a.totpKey, encrypted, totpAAD(cid, rid))
 	if err != nil {
-		return nil, ErrInvalidTOTP
+		return "", 0, ErrInvalidTOTP
 	}
 	step, ok := verifyTOTPSecret(string(plain), strings.TrimSpace(code), a.authNow())
-	if !ok {
-		return nil, ErrInvalidTOTP
+	if !ok || step <= intVal(active, "lastUsedStep", 0) {
+		return "", 0, ErrInvalidTOTP
 	}
+	return encrypted, step, nil
+}
+
+// commitTOTPStep stamps the verified step only if the secret is unchanged and
+// the step is still unused, so a concurrent re-enrollment cannot inherit an
+// old code's step.
+func (a *App) commitTOTPStep(ctx context.Context, cid, rid, verifiedSecret string, step int64) error {
 	for attempt := 0; attempt < maxIndexStateRetries; attempt++ {
-		active, err = a.loadActiveTOTP(ctx, cid, rid)
+		active, err := a.loadActiveTOTP(ctx, cid, rid)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if step <= intVal(active, "lastUsedStep", 0) {
-			return nil, ErrInvalidTOTP
+		if strVal(active, "encryptedSecret") != verifiedSecret || step <= intVal(active, "lastUsedStep", 0) {
+			return ErrInvalidTOTP
 		}
 		etag := strVal(active, "etag")
 		if etag == "" {
-			return nil, ErrInvalidTOTP
+			return ErrInvalidTOTP
 		}
 		next := cloneMap(active)
 		next["lastUsedStep"] = step
 		next["etag"] = newEtag()
 		err = a.st.PutAuthTokenIfEtag(ctx, cid, rid, authTokenTypeTOTP, etag, next)
 		if err == nil {
-			return next, nil
+			return nil
 		}
 		if errors.Is(err, store.ErrConflict) {
 			continue
 		}
-		return nil, err
+		return err
 	}
-	return nil, ErrInvalidTOTP
+	return ErrInvalidTOTP
 }
 
-// AuthWithTOTP verifies the mfaId challenge and a TOTP code, consuming both
-// the challenge and the TOTP time step to prevent replay.
+// AuthWithTOTP verifies the mfaId challenge and a TOTP code. The challenge is
+// consumed before the TOTP time step is stamped so a failed challenge does not
+// burn an otherwise valid code.
 func (a *App) AuthWithTOTP(ctx context.Context, col map[string]any, mfaID, code, clientIP string) (string, map[string]any, error) {
 	if !collectionIsAuth(col) {
 		return "", nil, ErrNotFound
@@ -94,7 +103,8 @@ func (a *App) AuthWithTOTP(ctx context.Context, col map[string]any, mfaID, code,
 	if err := a.checkAuthRule(col, rec); err != nil {
 		return "", nil, err
 	}
-	if _, err := a.verifyAndConsumeTOTP(ctx, cid, rid, code); err != nil {
+	verifiedSecret, step, err := a.verifyTOTPStep(ctx, cid, rid, code)
+	if err != nil {
 		if errors.Is(err, ErrInvalidTOTP) {
 			_, _ = a.bumpTokenAttempts(ctx, col, rid, authTokenTypeMFA, challengeHash)
 		}
@@ -104,6 +114,9 @@ func (a *App) AuthWithTOTP(ctx context.Context, col map[string]any, mfaID, code,
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict) {
 			return "", nil, ErrInvalidMFA
 		}
+		return "", nil, err
+	}
+	if err := a.commitTOTPStep(ctx, cid, rid, verifiedSecret, step); err != nil {
 		return "", nil, err
 	}
 	token, err := a.issueToken(col, rec)

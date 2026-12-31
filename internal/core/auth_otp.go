@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,6 +22,18 @@ func (a *App) generateOTP(length int) string {
 		}
 	}
 	return randomString(length, "0123456789")
+}
+
+func (a *App) otpCodeHash(cid, rid, otpID, code string) string {
+	mac := hmac.New(sha256.New, a.otpPepper)
+	_, _ = mac.Write([]byte(cid))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(rid))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(otpID))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(strings.TrimSpace(code)))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func dummyOTPValue() string {
@@ -61,6 +76,9 @@ func (a *App) RequestOTP(ctx context.Context, col map[string]any, email, clientI
 	}
 	if a.mail == nil {
 		return "", ErrMailNotConfigured
+	}
+	if !a.OTPConfigured() {
+		return "", ErrOTPNotConfigured
 	}
 	email = strings.TrimSpace(email)
 	if email == "" || !emailPattern.MatchString(email) {
@@ -115,7 +133,7 @@ func (a *App) RequestOTP(ctx context.Context, col map[string]any, email, clientI
 		"type":         authTokenTypeOTP,
 		"otpId":        otpID,
 		"tokenHash":    tokenHash,
-		"codeHash":     sha256Hex(code),
+		"codeHash":     a.otpCodeHash(cid, rid, otpID, code),
 		"email":        strVal(rec, "email"),
 		"tokenKey":     strVal(rec, "tokenKey"),
 		"etag":         newEtag(),
@@ -152,61 +170,92 @@ func (a *App) AuthWithOTP(ctx context.Context, col map[string]any, otpID, code, 
 	if !enabled {
 		return "", nil, &ForbiddenError{Message: "The collection is not configured to allow OTP authentication."}
 	}
+	if !a.OTPConfigured() {
+		return "", nil, ErrOTPNotConfigured
+	}
 	if err := a.checkAuthRate("auth-with-otp", clientIP); err != nil {
 		return "", nil, err
 	}
 	cid := collectionID(col)
 	otpID = strings.TrimSpace(otpID)
+	mfaID = strings.TrimSpace(mfaID)
+	failInvalid := func() error {
+		if mfaID != "" {
+			a.registerMFAFailure(ctx, col, mfaID)
+		}
+		return ErrInvalidOTP
+	}
 	rid, hash, err := parseAuthTokenValue(otpID)
 	if err != nil || rid == "" {
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
 	item, err := a.st.GetAuthToken(ctx, cid, rid, authTokenTypeOTP)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return "", nil, ErrInvalidOTP
+			return "", nil, failInvalid()
 		}
 		return "", nil, err
 	}
 	if strVal(item, "collectionId") != cid || strVal(item, "recordId") != rid ||
 		strVal(item, "type") != authTokenTypeOTP ||
 		subtle.ConstantTimeCompare([]byte(strVal(item, "tokenHash")), []byte(hash)) != 1 {
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
 	now := a.authNow()
 	expiresAt := intVal(item, "expiresAt", 0)
 	if expiresAt <= 0 || expiresAt <= now.Unix() {
 		_, _ = a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash)
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
 	if int(intVal(item, "attempts", 0)) >= a.maxChallengeAttempts() {
 		_, _ = a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash)
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
 	rec, err := a.st.GetRecord(ctx, cid, rid)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			_, _ = a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash)
-			return "", nil, ErrInvalidOTP
+			return "", nil, failInvalid()
 		}
 		return "", nil, err
 	}
 	if !otpItemMatches(item, col, rec, now) {
 		_, _ = a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash)
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
-	codeHash := sha256Hex(strings.TrimSpace(code))
+	codeHash := a.otpCodeHash(cid, rid, otpID, code)
 	if subtle.ConstantTimeCompare([]byte(strVal(item, "codeHash")), []byte(codeHash)) != 1 {
 		_, _ = a.bumpTokenAttempts(ctx, col, rid, authTokenTypeOTP, hash)
-		return "", nil, ErrInvalidOTP
+		return "", nil, failInvalid()
 	}
-	if _, err := a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash); err != nil {
-		return "", nil, ErrInvalidOTP
+	if err := a.checkAuthRule(col, rec); err != nil {
+		return "", nil, err
+	}
+	required, err := a.mfaRequired(col, rec)
+	if err != nil {
+		return "", nil, err
+	}
+	if required && mfaID != "" {
+		if _, _, err := a.loadMFAChallenge(ctx, col, rec, authMethodOTP, mfaID); err != nil {
+			return "", nil, err
+		}
+	}
+	consumed, err := a.st.ConsumeAuthToken(ctx, cid, rid, authTokenTypeOTP, hash)
+	if err != nil {
+		return "", nil, failInvalid()
 	}
 	if !boolVal(rec, "verified") && strings.EqualFold(strVal(item, "email"), strVal(rec, "email")) {
 		if updated, err := a.patchAuthRecord(ctx, col, rid, map[string]any{"verified": true}); err == nil {
 			rec = updated
 		}
 	}
-	return a.completeAuth(ctx, col, rec, authMethodOTP, mfaID)
+	token, out, err := a.completeAuth(ctx, col, rec, authMethodOTP, mfaID)
+	if err != nil {
+		var mfaErr *MFARequiredError
+		if !errors.As(err, &mfaErr) {
+			_ = a.st.PutAuthTokenIfAbsent(ctx, cid, rid, authTokenTypeOTP, consumed)
+		}
+		return "", nil, err
+	}
+	return token, out, nil
 }

@@ -46,6 +46,7 @@ func TestPocketBaseSDK(t *testing.T) {
 	mailDir := t.TempDir()
 	env.app.SetMailer(&fileMailer{dir: mailDir})
 	env.app.SetTOTPKey([]byte("0123456789abcdef0123456789abcdef"))
+	env.app.SetOTPPepper([]byte("0123456789abcdef0123456789abcdef"))
 
 	const superuserEmail = "sdk-admin@example.com"
 	const superuserPassword = "sdk-admin-password"
