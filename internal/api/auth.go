@@ -28,6 +28,10 @@ func (s *Server) handleAuthWithPassword(w http.ResponseWriter, r *http.Request) 
 
 	identity, _ := body["identity"].(string)
 	password, _ := body["password"].(string)
+	mfaID, _ := body["mfaId"].(string)
+	if mfaID == "" {
+		mfaID = r.URL.Query().Get("mfaId")
+	}
 	verr := map[string]any{}
 	if identity == "" {
 		verr["identity"] = fieldError("Cannot be blank.")
@@ -40,9 +44,18 @@ func (s *Server) handleAuthWithPassword(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	token, rec, err := s.app.AuthWithPassword(r.Context(), col, identity, password)
+	token, rec, err := s.app.AuthWithPasswordWithMFA(r.Context(), col, identity, password, mfaID)
+	s.writeAuthResult(w, r, token, rec, err, "Failed to authenticate.")
+}
+
+func (s *Server) writeAuthResult(w http.ResponseWriter, r *http.Request, token string, rec map[string]any, err error, badMessage string) {
+	var mfaErr *core.MFARequiredError
+	if errors.As(err, &mfaErr) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"mfaId": mfaErr.MfaID})
+		return
+	}
 	if err != nil {
-		s.handleError(w, r, err, "Failed to authenticate.")
+		s.handleError(w, r, err, badMessage)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

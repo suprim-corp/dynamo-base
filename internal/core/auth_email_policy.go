@@ -20,6 +20,7 @@ const (
 	defaultAuthTokenTTL          = 72 * time.Hour
 	defaultAuthRequestCooldown   = 60 * time.Second
 	defaultAuthRequestsPerMinute = 20
+	defaultMaxChallengeAttempts  = 5
 
 	actionPathVerification  = "/verify-email"
 	actionPathPasswordReset = "/reset-password"
@@ -32,6 +33,7 @@ type AuthPolicy struct {
 	TokenTTL             time.Duration
 	RequestCooldown      time.Duration
 	MaxRequestsPerMinute int
+	MaxChallengeAttempts int
 	Now                  func() time.Time
 }
 
@@ -65,7 +67,14 @@ func (a *App) normalizedAuthPolicy() AuthPolicy {
 	if p.MaxRequestsPerMinute <= 0 {
 		p.MaxRequestsPerMinute = defaultAuthRequestsPerMinute
 	}
+	if p.MaxChallengeAttempts <= 0 {
+		p.MaxChallengeAttempts = defaultMaxChallengeAttempts
+	}
 	return p
+}
+
+func (a *App) maxChallengeAttempts() int {
+	return a.normalizedAuthPolicy().MaxChallengeAttempts
 }
 
 func (a *App) authNow() time.Time {

@@ -43,9 +43,10 @@ func TestLoadAPIConfigParsesAndNormalizesOrigins(t *testing.T) {
 
 func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 	for k := range map[string]string{
-		"DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS":     "",
-		"DYNAMO_BASE_AUTH_COOLDOWN_SECONDS":      "",
-		"DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE": "",
+		"DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS":      "",
+		"DYNAMO_BASE_AUTH_COOLDOWN_SECONDS":       "",
+		"DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE":  "",
+		"DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS": "",
 	} {
 		t.Setenv(k, "")
 	}
@@ -56,16 +57,39 @@ func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS", "3600")
 	t.Setenv("DYNAMO_BASE_AUTH_COOLDOWN_SECONDS", "30")
 	t.Setenv("DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE", "5")
+	t.Setenv("DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS", "7")
 	policy, err = loadAuthPolicy()
 	if err != nil {
 		t.Fatalf("loadAuthPolicy: %v", err)
 	}
-	if policy.TokenTTL != time.Hour || policy.RequestCooldown != 30*time.Second || policy.MaxRequestsPerMinute != 5 {
+	if policy.TokenTTL != time.Hour || policy.RequestCooldown != 30*time.Second ||
+		policy.MaxRequestsPerMinute != 5 || policy.MaxChallengeAttempts != 7 {
 		t.Fatalf("policy = %+v", policy)
+	}
+	t.Setenv("DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS", "0")
+	if _, err := loadAuthPolicy(); err == nil {
+		t.Fatal("expected invalid challenge attempts error")
 	}
 	t.Setenv("DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE", "0")
 	if _, err := loadAuthPolicy(); err == nil {
 		t.Fatal("expected invalid rate limit error")
+	}
+}
+
+func TestLoadTOTPKey(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_TOTP_KEY", "")
+	key, err := loadTOTPKey()
+	if err != nil || key != nil {
+		t.Fatalf("empty TOTP key = %v err=%v", key, err)
+	}
+	t.Setenv("DYNAMO_BASE_TOTP_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	key, err = loadTOTPKey()
+	if err != nil || len(key) != 32 {
+		t.Fatalf("hex TOTP key len=%d err=%v", len(key), err)
+	}
+	t.Setenv("DYNAMO_BASE_TOTP_KEY", "not-a-valid-key")
+	if _, err := loadTOTPKey(); err == nil {
+		t.Fatal("expected invalid TOTP key error")
 	}
 }
 

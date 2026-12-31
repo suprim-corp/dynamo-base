@@ -90,5 +90,24 @@ func loadAuthPolicy() (core.AuthPolicy, error) {
 		}
 		policy.MaxRequestsPerMinute = limit
 	}
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS")); raw != "" {
+		attempts, err := strconv.Atoi(raw)
+		if err != nil || attempts <= 0 {
+			return core.AuthPolicy{}, fmt.Errorf("invalid DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS %q: must be a positive integer", raw)
+		}
+		policy.MaxChallengeAttempts = attempts
+	}
 	return policy, nil
+}
+
+func loadTOTPKey() ([]byte, error) {
+	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := core.ParseTOTPKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DYNAMO_BASE_TOTP_KEY: %w", err)
+	}
+	return key, nil
 }

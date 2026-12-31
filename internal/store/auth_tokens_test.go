@@ -124,6 +124,28 @@ func TestPutAuthTokenIfAbsentPreservesExistingToken(t *testing.T) {
 	}
 }
 
+func TestPutAuthTokenIfEtagRequiresMatchingVersion(t *testing.T) {
+	d := newAuthTokenStore(t)
+	ctx := context.Background()
+	const cid = "col000000000005"
+	const rid = "rec000000000005"
+	const typ = "otp"
+	if err := d.PutAuthToken(ctx, cid, rid, typ, map[string]any{"etag": "v1", "attempts": int64(0)}); err != nil {
+		t.Fatalf("PutAuthToken: %v", err)
+	}
+	err := d.PutAuthTokenIfEtag(ctx, cid, rid, typ, "wrong", map[string]any{"etag": "v2", "attempts": int64(1)})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("wrong etag err = %v, want ErrConflict", err)
+	}
+	if err := d.PutAuthTokenIfEtag(ctx, cid, rid, typ, "v1", map[string]any{"etag": "v2", "attempts": int64(1)}); err != nil {
+		t.Fatalf("matching etag update: %v", err)
+	}
+	got, err := d.GetAuthToken(ctx, cid, rid, typ)
+	if err != nil || fmt.Sprint(got["etag"]) != "v2" || fmt.Sprint(got["attempts"]) != "1" {
+		t.Fatalf("updated token = %v err=%v", got, err)
+	}
+}
+
 func TestDeleteRecordsRemovesAuthTokens(t *testing.T) {
 	d := newAuthTokenStore(t)
 	ctx := context.Background()

@@ -57,6 +57,8 @@ Environment:
   DYNAMO_BASE_AUTH_TOKEN_TTL_SECONDS    account token lifetime (default 259200)
   DYNAMO_BASE_AUTH_COOLDOWN_SECONDS     resend cooldown per email/record (default 60)
   DYNAMO_BASE_AUTH_RATE_LIMIT_PER_MINUTE request attempts per IP per minute (default 20)
+  DYNAMO_BASE_AUTH_MAX_CHALLENGE_ATTEMPTS max OTP/MFA/TOTP attempts per challenge (default 5)
+  DYNAMO_BASE_TOTP_KEY                 base64 or hex 32-byte key encrypting TOTP secrets at rest
 `
 
 func main() {
@@ -128,6 +130,13 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
+	totpKey, err := loadTOTPKey()
+	if err != nil {
+		return err
+	}
+	if len(totpKey) > 0 {
+		app.SetTOTPKey(totpKey)
+	}
 	policy, err := loadAuthPolicy()
 	if err != nil {
 		return err

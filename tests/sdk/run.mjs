@@ -10,6 +10,8 @@ import { runFileFlow } from "./file-flow.mjs"
 import { runRealtimeFlow } from "./realtime-flow.mjs"
 import { runRelationFlow } from "./relation-flow.mjs"
 import { runEmailFlow } from "./email-flow.mjs"
+import { runOTPFlow } from "./otp-flow.mjs"
+import { runTOTPFlow } from "./totp-flow.mjs"
 
 if (typeof globalThis.EventSource === "undefined") {
   globalThis.EventSource = EventSource
@@ -191,6 +193,8 @@ await runRealtimeFlow(pb, baseUrl)
 const mailDir = process.env.POCKETBASE_MAIL_DIR
 if (mailDir) {
   await runEmailFlow(pb, baseUrl, mailDir)
+  await runOTPFlow(pb, baseUrl, mailDir)
+  await runTOTPFlow(pb, baseUrl)
 }
 
 console.log(`ALL ${totalSteps()} POCKETBASE SDK STEPS PASSED`)

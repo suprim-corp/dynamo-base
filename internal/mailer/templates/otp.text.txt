@@ -1,0 +1,9 @@
+Hello,
+
+Use this one-time password to sign in to the {{.Collection.Name}} collection in {{.App.Name}}:
+
+One-time password: {{.OTP}}
+OTP ID: {{.OTPID}}
+This request expires at {{.ExpiresAt}}.
+
+If you did not request this, you can ignore this message.
