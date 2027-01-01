@@ -38,7 +38,7 @@ func (r *relationResolver) backRelationsFor(ctx context.Context, target map[stri
 	rels := make([]backRelation, 0)
 	for _, source := range collections {
 		for _, field := range collectionFields(source) {
-			if field.Type != "relation" || field.CollectionID == "" || field.Hidden {
+			if field.Type != "relation" || field.CollectionID == "" {
 				continue
 			}
 			if field.CollectionID != collectionID(target) && field.CollectionID != collectionName(target) {
@@ -83,6 +83,9 @@ func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[str
 		return nil, target, field, back, err
 	}
 	if !back {
+		if actor != nil && !actor.IsSuper() && field.Hidden {
+			return nil, target, field, back, nil
+		}
 		ids := relationIDs(rec, name)
 		found, err := r.records(ctx, collectionID(target), ids)
 		if err != nil {
@@ -108,15 +111,18 @@ func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[str
 	out := make([]map[string]any, 0)
 	rawCount := 0
 	for {
+		if actor != nil && !actor.IsSuper() && field.Hidden {
+			return nil, target, field, back, nil
+		}
 		batch, err := r.app.st.QueryRecords(ctx, query)
 		if err != nil {
 			return nil, target, field, back, err
 		}
 		for _, candidate := range batch.Items {
 			rawCount++
-			if rawCount > maxBackRelationScan || (actor != nil && actor.IsSuper() && len(out) >= maxBackRelationRecords) {
+			if rawCount > maxBackRelationScan || len(out) >= maxBackRelationRecords {
 				return nil, target, field, back, &ValidationError{Fields: map[string]string{
-					errorField: fmt.Sprintf("Back-relation %q has more than %d visible records.", name, maxBackRelationRecords),
+					errorField: fmt.Sprintf("Back-relation %q has more than %d records.", name, maxBackRelationRecords),
 				}}
 			}
 			if actor != nil && !actor.IsSuper() {
@@ -139,7 +145,13 @@ func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[str
 }
 
 func (r *relationResolver) validatePath(ctx context.Context, col map[string]any, parts []string, fieldKey string) error {
-	if len(parts) < 2 {
+	if len(parts) == 0 {
+		return nil
+	}
+	if len(parts) == 1 {
+		if _, ok := fieldByName(col, parts[0]); !ok {
+			return &ValidationError{Fields: map[string]string{fieldKey: fmt.Sprintf("Invalid relation path field %q.", parts[0])}}
+		}
 		return nil
 	}
 	field, target, back, err := r.descriptor(ctx, col, parts[0])
@@ -150,8 +162,8 @@ func (r *relationResolver) validatePath(ctx context.Context, col map[string]any,
 		}
 		return err
 	}
-	if target == nil {
-		return nil
+	if target == nil || field.Name == "" {
+		return &ValidationError{Fields: map[string]string{fieldKey: fmt.Sprintf("Invalid relation path field %q.", parts[0])}}
 	}
 	if back && (!field.Indexed || !indexesReady(target)) {
 		return &ValidationError{Fields: map[string]string{fieldKey: fmt.Sprintf("Back-relation %q requires an indexed relation field.", parts[0])}}

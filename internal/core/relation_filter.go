@@ -155,6 +155,10 @@ func mergeRelationValue(dst map[string]any, key string, value any) {
 		dst[key] = value
 		return
 	}
+	if incomingIsMap {
+		dst[key] = incomingMap
+		return
+	}
 	if _, exists := dst[key]; !exists {
 		dst[key] = value
 	}
