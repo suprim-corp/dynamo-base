@@ -48,6 +48,9 @@ func (r *Runner) preflightFiles(ctx context.Context, files []File, metadata map[
 				}
 				normalized := migrationCollection(desired)
 				if current != nil {
+					if stringValue(normalized["id"]) == "" {
+						normalized["id"] = stringValue(current["id"])
+					}
 					oldCanonical, e := canonicalCollection(current)
 					if e != nil {
 						return fmt.Errorf("operation %d: %w", i, e)

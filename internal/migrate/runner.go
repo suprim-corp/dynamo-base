@@ -147,7 +147,7 @@ func (r *Runner) applyFile(ctx context.Context, f File, allowDestructive bool, l
 			if !allowDestructive {
 				return fmt.Errorf("operation %d deletes collection %q; rerun with --allow-destructive", i, op.ID)
 			}
-			if err := r.App.DeleteCollection(ctx, op.ID); err != nil {
+			if err := r.App.DeleteCollection(ctx, op.ID); err != nil && !errors.Is(err, core.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("operation %d deletes collection %q: %w", i, op.ID, err)
 			}
 		case "create", "update":
@@ -161,6 +161,10 @@ func (r *Runner) applyFile(ctx context.Context, f File, allowDestructive bool, l
 			}
 			desired = migrationCollection(desired)
 			if current != nil {
+				// Name-only declarations compare against the live identity.
+				if stringValue(desired["id"]) == "" {
+					desired["id"] = stringValue(current["id"])
+				}
 				canonicalOld, err := canonicalCollection(current)
 				if err != nil {
 					return fmt.Errorf("operation %d: %w", i, err)

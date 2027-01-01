@@ -68,3 +68,19 @@ func TestValidateAcceptsCollectionDeleteNames(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeCollectionForCompareAuthDefaults(t *testing.T) {
+	col := map[string]any{
+		"type":      "auth",
+		"otp":       map[string]any{"enabled": false, "duration": int64(180), "length": int64(8)},
+		"mfa":       map[string]any{"enabled": false, "duration": int64(600), "rule": ""},
+		"oauth2":    map[string]any{"enabled": false, "providers": []any{}, "mappedFields": map[string]any{"id": "", "name": "", "username": "", "avatarURL": ""}},
+		"authToken": map[string]any{},
+	}
+	got := normalizeCollectionForCompare(migrationCollection(col))
+	for _, key := range []string{"otp", "mfa", "oauth2", "authToken"} {
+		if _, ok := got[key]; ok {
+			t.Fatalf("default %s block remained: %#v", key, got[key])
+		}
+	}
+}

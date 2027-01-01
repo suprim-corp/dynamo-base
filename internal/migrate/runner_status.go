@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
 func (r *Runner) Status(ctx context.Context) ([]StatusRow, error) {
@@ -72,8 +73,10 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 	}
 	// Resolve operation identities against the live snapshot before comparing.
 	desired := make(map[string]map[string]any)
-	deleted := make(map[string]bool)
+	appliedDeleted := make(map[string]bool)
+	metadataByVersion := metadataByVersion(metadata)
 	for _, f := range files {
+		migrationApplied := metadataByVersion[f.Migration.Version].Status == store.MigrationStatusApplied
 		for _, op := range f.Migration.Operations {
 			if op.Action == "delete" {
 				id := op.ID
@@ -81,10 +84,15 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 					id = byName[id]
 				}
 				if id == "" {
+					if migrationApplied {
+						continue
+					}
 					return nil, errors.New("delete references missing collection " + op.ID)
 				}
 				delete(desired, id)
-				deleted[id] = true
+				if migrationApplied {
+					appliedDeleted[id] = true
+				}
 				continue
 			}
 			col, e := decodeObject(op.Collection)
@@ -107,7 +115,7 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 	}
 	var changes []Change
 	for key := range actual {
-		if deleted[key] {
+		if appliedDeleted[key] {
 			continue
 		}
 		if _, ok := desired[key]; !ok {

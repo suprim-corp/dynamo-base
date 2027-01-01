@@ -87,6 +87,22 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 				delete(out, "passwordAuth")
 			}
 		}
+		for key, defaults := range map[string]map[string]any{
+			"otp":    {"enabled": false, "duration": int64(180), "length": int64(8)},
+			"mfa":    {"enabled": false, "duration": int64(600), "rule": ""},
+			"oauth2": {"enabled": false, "providers": []any{}, "mappedFields": map[string]any{"id": "", "name": "", "username": "", "avatarURL": ""}},
+		} {
+			if cfg, ok := out[key].(map[string]any); ok {
+				for field, value := range defaults {
+					if sameJSON(cfg[field], value) {
+						delete(cfg, field)
+					}
+				}
+				if len(cfg) == 0 {
+					delete(out, key)
+				}
+			}
+		}
 	}
 	return out
 }
