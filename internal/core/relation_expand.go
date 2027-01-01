@@ -223,7 +223,7 @@ func (a *App) actorCanViewRecord(ctx context.Context, col, rec map[string]any, a
 	key := collectionID(col) + "/" + strVal(rec, "id")
 	entered, leave := resolver.enterViewRule(key)
 	if !entered {
-		return true, nil
+		return false, nil
 	}
 	defer leave()
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap()}
