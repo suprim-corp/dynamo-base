@@ -39,6 +39,9 @@ type Bound struct {
 type IndexField struct {
 	Name string
 	Type string
+	// Multi is true for a multi-value relation. Each relation id gets its
+	// own equality and sort index entries.
+	Multi bool
 }
 
 // RecordIndex is the target index generation and field set for record writes.

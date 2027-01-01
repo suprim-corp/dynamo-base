@@ -88,9 +88,9 @@ One table per environment, keys `pk` (HASH) / `sk` (RANGE), GSI `gsi1` on
 
 Mark scalar fields with `"indexed": true` in a collection schema to create
 index entries for them. Supported types: `text`, `email`, `url`, `editor`,
-`number`, `bool`, `date`, single-value `select`, and single-value `relation`
-(maxSelect 1). Multi-value `select`, multi-value `relation`, `file`, `json`
-and the primary key field cannot be indexed. Up to
+`number`, `bool`, `date`, `select`, and `relation`. Multi-value relation fields
+are indexed one value per entry, enabling indexed back-relations. Multi-value
+`select`, `file`, `json` and the primary key field cannot be indexed. Up to
 15 fields per collection can be indexed; indexed string values are capped at
 400 bytes and encoded keys are also checked against DynamoDB's key size limits.
 
@@ -186,11 +186,16 @@ expanded when the request actor satisfies its collection's `viewRule` (hidden
 fields and auth email follow the normal response presentation rules).
 Invalid or non-relation expand paths return 400.
 
-Join filters support forward relation paths one relation hop deep, for example
-`author.name = "Ada"` or `tags.name ?= "go"`. The filter engine still evaluates
-all rules and remaining expressions in memory; related records are batch-fetched
-and cached per request. Back-relations (`comments_via_post`) and join filters
-across multiple relation hops are not implemented.
+Join filters support forward relation paths and back-relations, for example
+`author.name = "Ada"`, `author.org.name = "Acme"`,
+`comments_via_post.body = "hello"` and `tags.name ?= "go"`. A back-relation
+name is `<sourceCollection>_via_<indexedRelationField>`; the source relation
+must be indexed, and each value of a multi-relation field has its own index
+entry. The resolver checks `viewRule` and response visibility at every hop.
+Expand paths are bounded at depth 6, back-relation results at 1000 records and
+cycles are suppressed. Filters and expands use strongly consistent index reads;
+filters still evaluate the complete expression in memory after candidate
+resolution.
 
 ## Realtime
 

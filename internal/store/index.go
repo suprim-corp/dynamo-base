@@ -281,65 +281,59 @@ func (d *Dynamo) buildIndexEntries(cid, gen string, rec map[string]any, fields [
 
 	entries := make([]indexEntry, 0, len(fields)*3)
 	for _, field := range fields {
-		var v any
-		var err error
+		values := []any{nil}
 		raw, present := rec[field.Name]
 		if present && raw != nil {
-			v, err = coerceRecordIndexValue(field.Type, raw)
+			if field.Multi {
+				list, ok := raw.([]any)
+				if !ok {
+					return nil, fmt.Errorf("index field %q: %w", field.Name, ErrUnsupportedIndexValue)
+				}
+				values = list
+			} else {
+				values = []any{raw}
+			}
+		}
+		for _, rawValue := range values {
+			var v any
+			var err error
+			if rawValue != nil {
+				v, err = coerceRecordIndexValue(field.Type, rawValue)
+				if err != nil {
+					return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+				}
+			}
+			enc, err := encodeIndexValue(v)
 			if err != nil {
 				return nil, fmt.Errorf("index field %q: %w", field.Name, err)
 			}
-		}
-		enc, err := encodeIndexValue(v)
-		if err != nil {
-			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
-		}
-		if v != nil {
-			pk := eqIndexPK(cid, gen, field.Name, enc)
-			sk := created + "#" + rid
+			if v != nil {
+				pk := eqIndexPK(cid, gen, field.Name, enc)
+				sk := created + "#" + rid
+				if err := validateIndexKeys(pk, sk); err != nil {
+					return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+				}
+				entries = append(entries, indexEntry{pk: pk, sk: sk, item: map[string]types.AttributeValue{
+					"pk": sAttr(pk), "sk": sAttr(sk), "rid": sAttr(rid),
+				}})
+			}
+			pk := sortIndexPrefix(cid, gen, field.Name)
+			sk := indexSortKey(enc, created, rid)
 			if err := validateIndexKeys(pk, sk); err != nil {
 				return nil, fmt.Errorf("index field %q: %w", field.Name, err)
 			}
-			entries = append(entries, indexEntry{
-				pk: pk,
-				sk: sk,
-				item: map[string]types.AttributeValue{
-					"pk":  sAttr(pk),
-					"sk":  sAttr(sk),
-					"rid": sAttr(rid),
-				},
-			})
+			entries = append(entries, indexEntry{pk: pk, sk: sk, item: map[string]types.AttributeValue{
+				"pk": sAttr(pk), "sk": sAttr(sk), "rid": sAttr(rid),
+			}})
+			descPK := sortDescIndexPrefix(cid, gen, field.Name)
+			descSK := indexDescSortKey(enc, created, rid)
+			if err := validateIndexKeys(descPK, descSK); err != nil {
+				return nil, fmt.Errorf("index field %q: %w", field.Name, err)
+			}
+			entries = append(entries, indexEntry{pk: descPK, sk: descSK, item: map[string]types.AttributeValue{
+				"pk": sAttr(descPK), "sk": sAttr(descSK), "rid": sAttr(rid),
+			}})
 		}
-
-		pk := sortIndexPrefix(cid, gen, field.Name)
-		sk := indexSortKey(enc, created, rid)
-		if err := validateIndexKeys(pk, sk); err != nil {
-			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
-		}
-		entries = append(entries, indexEntry{
-			pk: pk,
-			sk: sk,
-			item: map[string]types.AttributeValue{
-				"pk":  sAttr(pk),
-				"sk":  sAttr(sk),
-				"rid": sAttr(rid),
-			},
-		})
-
-		descPK := sortDescIndexPrefix(cid, gen, field.Name)
-		descSK := indexDescSortKey(enc, created, rid)
-		if err := validateIndexKeys(descPK, descSK); err != nil {
-			return nil, fmt.Errorf("index field %q: %w", field.Name, err)
-		}
-		entries = append(entries, indexEntry{
-			pk: descPK,
-			sk: descSK,
-			item: map[string]types.AttributeValue{
-				"pk":  sAttr(descPK),
-				"sk":  sAttr(descSK),
-				"rid": sAttr(rid),
-			},
-		})
 	}
 	return entries, nil
 }

@@ -19,6 +19,26 @@ func validateIndexedRecord(col, rec map[string]any) error {
 		if !ok || v == nil {
 			continue
 		}
+		if f.Type == "relation" && f.MaxSelect > 1 {
+			values, ok := v.([]any)
+			if !ok {
+				if verr == nil {
+					verr = newValidationError()
+				}
+				verr.add(f.Name, "Must be an array of record ids to be indexed.")
+				continue
+			}
+			for _, value := range values {
+				if _, ok := value.(string); !ok {
+					if verr == nil {
+						verr = newValidationError()
+					}
+					verr.add(f.Name, "Must be an array of record ids to be indexed.")
+					break
+				}
+			}
+			continue
+		}
 		switch x := v.(type) {
 		case string:
 			if len(x) > store.MaxIndexedStringLength {

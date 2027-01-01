@@ -111,12 +111,6 @@ func validateCollection(col map[string]any) error {
 					verr.add("fields", fmt.Sprintf("Field %q: minSelect cannot exceed maxSelect.", fname))
 					continue
 				}
-				if rawIndexed, exists := fm["indexed"]; exists {
-					if indexed, isBool := rawIndexed.(bool); isBool && indexed && maxSelect > 1 {
-						verr.add("fields", fmt.Sprintf("Field %q: multi-relation fields cannot be indexed.", fname))
-						continue
-					}
-				}
 			}
 			if ftype == "file" {
 				if msg := validateFileFieldSchema(fm, fname); msg != "" {
