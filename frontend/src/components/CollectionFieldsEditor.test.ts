@@ -125,12 +125,37 @@ describe('CollectionFieldsEditor', () => {
     const lastMoveDown = wrapper.get(`button[aria-label="Move down first"]`)
     assert.equal((lastMoveDown.element as HTMLButtonElement).disabled, true)
 
+    const moveUp = wrapper.get(`button[aria-label="Move up first"]`)
+    await moveUp.trigger('click')
+    assert.deepEqual(
+      vm.fields.map((field) => field.name),
+      ['first', 'second', 'tokenKey'],
+    )
+    const firstMoveUp = wrapper.get(`button[aria-label="Move up first"]`)
+    assert.equal((firstMoveUp.element as HTMLButtonElement).disabled, true)
+
     const remove = wrapper.get(`button[aria-label="Remove second"]`)
     await remove.trigger('click')
     assert.deepEqual(
       vm.fields.map((field) => field.name),
       ['first', 'tokenKey'],
     )
+  })
+
+  it('names reorder buttons starting with their visible text', () => {
+    const { wrapper } = mountEditor([createField('text', 'title'), createField('text', 'body')])
+    for (const button of wrapper.findAll('button')) {
+      const visible = button.text()
+      if (visible !== 'Move up' && visible !== 'Move down') {
+        continue
+      }
+      const label = button.attributes('aria-label') ?? ''
+      assert.ok(label.startsWith(visible), `"${label}" must start with "${visible}"`)
+    }
+    const moveUpBody = wrapper.find(`button[aria-label="Move up body"]`)
+    assert.ok(moveUpBody.exists())
+    const moveDownTitle = wrapper.find(`button[aria-label="Move down title"]`)
+    assert.ok(moveDownTitle.exists())
   })
 
   it('renders section and per-field validation errors', () => {
