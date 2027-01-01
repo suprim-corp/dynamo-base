@@ -20,6 +20,9 @@ func (r *Runner) Status(ctx context.Context) ([]StatusRow, error) {
 		return nil, err
 	}
 	byVersion := metadataByVersion(metadata)
+	if err := validateChecksums(files, byVersion); err != nil {
+		return nil, err
+	}
 	rows := make([]StatusRow, 0, len(files)+len(metadata))
 	for _, f := range files {
 		m, ok := byVersion[f.Migration.Version]
@@ -47,11 +50,33 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	live, err := r.Store.ListCollections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	actual := make(map[string]map[string]any)
+	byName := make(map[string]string)
+	for _, col := range live {
+		if !boolValue(col["system"]) {
+			id := stringValue(col["id"])
+			actual[id] = col
+			byName[stringValue(col["name"])] = id
+		}
+	}
+	// Resolve operation identities against the live snapshot before comparing.
 	desired := make(map[string]map[string]any)
 	for _, f := range files {
 		for _, op := range f.Migration.Operations {
 			if op.Action == "delete" {
-				delete(desired, op.ID)
+				id := op.ID
+				if _, ok := actual[id]; !ok {
+					id = byName[id]
+				}
+				if id == "" {
+					return nil, errors.New("delete references missing collection " + op.ID)
+				}
+				delete(desired, id)
+				delete(actual, id)
 				continue
 			}
 			col, e := decodeObject(op.Collection)
@@ -61,19 +86,12 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 			col = migrationCollection(col)
 			key := stringValue(col["id"])
 			if key == "" {
+				key = byName[stringValue(col["name"])]
+			}
+			if key == "" {
 				key = stringValue(col["name"])
 			}
 			desired[key] = col
-		}
-	}
-	live, err := r.Store.ListCollections(ctx)
-	if err != nil {
-		return nil, err
-	}
-	actual := make(map[string]map[string]any)
-	for _, col := range live {
-		if !boolValue(col["system"]) {
-			actual[stringValue(col["id"])] = col
 		}
 	}
 	var changes []Change

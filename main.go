@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/migrate"
 	"github.com/suprim-corp/dynamo-base/internal/store"
@@ -103,6 +104,24 @@ func loadStore(ctx context.Context) (*store.Dynamo, error) {
 	return store.NewDynamo(ctx, cfg)
 }
 
+func loadBlobStore(ctx context.Context) (blobstore.Store, error) {
+	bucket := os.Getenv("DYNAMO_BASE_FILES_BUCKET")
+	if bucket == "" {
+		return nil, nil
+	}
+	blobs, err := blobstore.NewS3(ctx, blobstore.S3Config{
+		Bucket:          bucket,
+		Region:          os.Getenv("AWS_REGION"),
+		Endpoint:        os.Getenv("DYNAMO_BASE_FILES_ENDPOINT"),
+		AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+		SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize file storage: %w", err)
+	}
+	return blobs, nil
+}
+
 func runReindex(args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: dynamo-base reindex <collection>")
@@ -153,6 +172,11 @@ func runMigrate(args []string) error {
 		return err
 	}
 	runner := migrate.NewRunner(st, dir)
+	blobs, err := loadBlobStore(ctx)
+	if err != nil {
+		return err
+	}
+	runner.App.SetBlobStore(blobs)
 	switch action {
 	case "apply":
 		if err := runner.Apply(ctx, allow); err != nil {

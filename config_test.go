@@ -1,9 +1,35 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 )
+
+func TestLoadBlobStoreDisabledWithoutBucket(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_FILES_BUCKET", "")
+	blobs, err := loadBlobStore(context.Background())
+	if err != nil || blobs != nil {
+		t.Fatalf("loadBlobStore without bucket = %T, %v; want nil", blobs, err)
+	}
+}
+
+func TestLoadBlobStoreUsesServeS3Environment(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_FILES_BUCKET", "migration-files")
+	t.Setenv("DYNAMO_BASE_FILES_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	blobs, err := loadBlobStore(context.Background())
+	if err != nil {
+		t.Fatalf("loadBlobStore: %v", err)
+	}
+	if _, ok := blobs.(*blobstore.S3); !ok {
+		t.Fatalf("loadBlobStore type = %T, want *blobstore.S3", blobs)
+	}
+}
 
 func TestLoadAPIConfigDefaults(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_CORS_ORIGINS", "")

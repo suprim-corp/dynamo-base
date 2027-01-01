@@ -147,8 +147,8 @@ func (r *Runner) applyFile(ctx context.Context, f File, allowDestructive bool, l
 			if !allowDestructive {
 				return fmt.Errorf("operation %d deletes collection %q; rerun with --allow-destructive", i, op.ID)
 			}
-			if err := r.App.DeleteCollection(ctx, op.ID); err != nil && !errors.Is(err, core.ErrNotFound) {
-				return err
+			if err := r.App.DeleteCollection(ctx, op.ID); err != nil {
+				return fmt.Errorf("operation %d deletes collection %q: %w", i, op.ID, err)
 			}
 		case "create", "update":
 			desired, err := decodeObject(op.Collection)

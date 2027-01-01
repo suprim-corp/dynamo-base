@@ -18,7 +18,6 @@ import (
 
 	"github.com/suprim-corp/dynamo-base/internal/adminui"
 	"github.com/suprim-corp/dynamo-base/internal/api"
-	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 	"github.com/suprim-corp/dynamo-base/internal/mailer"
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
@@ -43,13 +42,9 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	var blobs blobstore.Store
-	if bucket := os.Getenv("DYNAMO_BASE_FILES_BUCKET"); bucket != "" {
-		s3Store, err := blobstore.NewS3(ctx, blobstore.S3Config{Bucket: bucket, Region: os.Getenv("AWS_REGION"), Endpoint: os.Getenv("DYNAMO_BASE_FILES_ENDPOINT"), AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY")})
-		if err != nil {
-			return fmt.Errorf("initialize file storage: %w", err)
-		}
-		blobs = s3Store
+	blobs, err := loadBlobStore(ctx)
+	if err != nil {
+		return err
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)

@@ -38,10 +38,18 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 		delete(out, "type")
 	}
 	if fields, ok := out["fields"].([]any); ok {
+		filtered := fields[:0]
 		for _, raw := range fields {
 			field, ok := raw.(map[string]any)
 			if !ok {
+				filtered = append(filtered, raw)
 				continue
+			}
+			if boolValue(field["system"]) {
+				switch stringValue(field["name"]) {
+				case "id", "password", "tokenKey", "email", "emailVisibility", "verified":
+					continue
+				}
 			}
 			delete(field, "id")
 			for key, value := range map[string]any{"system": false, "hidden": false, "required": false, "presentable": false, "min": int64(0), "max": int64(0), "cost": int64(0), "indexed": false, "onCreate": false, "onUpdate": false} {
@@ -50,6 +58,7 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 				}
 			}
 		}
+		out["fields"] = filtered
 	}
 	if indexes, ok := out["indexes"].([]any); ok && len(indexes) == 0 {
 		delete(out, "indexes")

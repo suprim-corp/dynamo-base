@@ -43,7 +43,7 @@ var slugRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 func Parse(data []byte) (Migration, error) {
 	var m Migration
-	if err := strictDecode(data, &m, []string{"version", "name", "operations"}); err != nil {
+	if err := strictDecode(data, &m, []string{"format", "version", "name", "operations"}); err != nil {
 		return m, err
 	}
 	if err := Validate(m); err != nil {
@@ -85,7 +85,7 @@ func Validate(m Migration) error {
 			}
 		case "delete":
 			if !slugRE.MatchString(o.ID) {
-				return fmt.Errorf("operation %d: invalid id", i)
+				return fmt.Errorf("operation %d: invalid collection id or name", i)
 			}
 		default:
 			return fmt.Errorf("operation %d: invalid action %q", i, o.Action)
@@ -153,32 +153,6 @@ func ChecksumBytes(data []byte) (string, error) {
 	return hex.EncodeToString(h[:]), nil
 }
 
-func Checksum(data []byte) string {
-	checksum, _ := ChecksumBytes(data)
-	return checksum
-}
-func DiffSchemas(oldData, newData []byte) ([]Change, error) {
-	var old, new map[string]any
-	if err := strictDecode(oldData, &old, nil); err != nil {
-		return nil, err
-	}
-	if err := strictDecode(newData, &new, nil); err != nil {
-		return nil, err
-	}
-	var out []Change
-	for k := range old {
-		if _, ok := new[k]; !ok {
-			out = append(out, Change{Collection: k, Kind: "removed", Destructive: true, Detail: "collection removed"})
-		}
-	}
-	for k := range new {
-		if _, ok := old[k]; !ok {
-			out = append(out, Change{Collection: k, Kind: "added", Detail: "collection added"})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Collection < out[j].Collection })
-	return out, nil
-}
 func DestructiveChanges(c []Change) []Change {
 	out := make([]Change, 0)
 	for _, x := range c {
