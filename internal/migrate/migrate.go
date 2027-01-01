@@ -40,6 +40,7 @@ type Change struct {
 
 var filenameRE = regexp.MustCompile(`^([0-9]+)_([a-z0-9]+(?:-[a-z0-9]+)*)\.json$`)
 var slugRE = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+var collectionRefRE = regexp.MustCompile(`^(?:[a-z0-9]+|[A-Za-z0-9_]+)$`)
 
 func Parse(data []byte) (Migration, error) {
 	var m Migration
@@ -84,7 +85,7 @@ func Validate(m Migration) error {
 				return fmt.Errorf("operation %d: %w", i, err)
 			}
 		case "delete":
-			if !slugRE.MatchString(o.ID) {
+			if !collectionRefRE.MatchString(o.ID) {
 				return fmt.Errorf("operation %d: invalid collection id or name", i)
 			}
 		default:

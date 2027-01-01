@@ -50,6 +50,13 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	metadata, err := r.Store.ListMigrationMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateChecksums(files, metadataByVersion(metadata)); err != nil {
+		return nil, err
+	}
 	live, err := r.Store.ListCollections(ctx)
 	if err != nil {
 		return nil, err
@@ -65,6 +72,7 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 	}
 	// Resolve operation identities against the live snapshot before comparing.
 	desired := make(map[string]map[string]any)
+	deleted := make(map[string]bool)
 	for _, f := range files {
 		for _, op := range f.Migration.Operations {
 			if op.Action == "delete" {
@@ -76,7 +84,7 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 					return nil, errors.New("delete references missing collection " + op.ID)
 				}
 				delete(desired, id)
-				delete(actual, id)
+				deleted[id] = true
 				continue
 			}
 			col, e := decodeObject(op.Collection)
@@ -91,11 +99,17 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 			if key == "" {
 				key = stringValue(col["name"])
 			}
+			if stringValue(col["id"]) == "" {
+				col["id"] = key
+			}
 			desired[key] = col
 		}
 	}
 	var changes []Change
 	for key := range actual {
+		if deleted[key] {
+			continue
+		}
 		if _, ok := desired[key]; !ok {
 			changes = append(changes, Change{Collection: key, Kind: "removed", Destructive: true, Detail: "collection is not declared by migrations"})
 		}

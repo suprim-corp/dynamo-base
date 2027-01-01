@@ -51,6 +51,7 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 					continue
 				}
 			}
+			filtered = append(filtered, field)
 			delete(field, "id")
 			for key, value := range map[string]any{"system": false, "hidden": false, "required": false, "presentable": false, "min": int64(0), "max": int64(0), "cost": int64(0), "indexed": false, "onCreate": false, "onUpdate": false} {
 				if sameJSON(field[key], value) {
@@ -70,6 +71,22 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 	}
 	if at, ok := out["authToken"].(map[string]any); ok && sameJSON(at["duration"], int64(432000)) {
 		delete(at, "duration")
+	}
+	if stringValue(out["type"]) == "auth" {
+		if stringValue(out["authRule"]) == "" {
+			delete(out, "authRule")
+		}
+		if pa, ok := out["passwordAuth"].(map[string]any); ok {
+			if sameJSON(pa["enabled"], true) {
+				delete(pa, "enabled")
+			}
+			if sameJSON(pa["identityFields"], []any{"email"}) {
+				delete(pa, "identityFields")
+			}
+			if len(pa) == 0 {
+				delete(out, "passwordAuth")
+			}
+		}
 	}
 	return out
 }

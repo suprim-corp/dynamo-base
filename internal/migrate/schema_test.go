@@ -47,3 +47,24 @@ func TestChecksumBytesReturnsErrorForInvalidJSON(t *testing.T) {
 		t.Fatalf("ChecksumBytes = %q, %v; want error and empty checksum", checksum, err)
 	}
 }
+
+func TestNormalizeCollectionForCompareRetainsUserFields(t *testing.T) {
+	col := map[string]any{"type": "base", "fields": []any{
+		map[string]any{"id": "generated", "name": "id", "type": "text", "system": true},
+		map[string]any{"id": "generated", "name": "title", "type": "text", "system": false, "required": false},
+	}}
+	got := normalizeCollectionForCompare(col)
+	fields := got["fields"].([]any)
+	if len(fields) != 1 || stringValue(fields[0].(map[string]any)["name"]) != "title" {
+		t.Fatalf("normalized fields = %#v", fields)
+	}
+}
+
+func TestValidateAcceptsCollectionDeleteNames(t *testing.T) {
+	for _, id := range []string{"Posts_Archive", "Users2", "abc123def456789"} {
+		m := `{"format":1,"version":1,"name":"delete","operations":[{"action":"delete","id":"` + id + `"}]}`
+		if _, err := Parse([]byte(m)); err != nil {
+			t.Fatalf("delete %q rejected: %v", id, err)
+		}
+	}
+}
