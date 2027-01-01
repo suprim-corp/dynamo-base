@@ -135,6 +135,20 @@ func equalValues(a, b any) bool {
 		}
 		return false
 	}
+	if record, ok := a.(map[string]any); ok {
+		if id, ok := record["id"].(string); ok {
+			if other, ok := b.(string); ok {
+				return id == other
+			}
+		}
+	}
+	if record, ok := b.(map[string]any); ok {
+		if id, ok := record["id"].(string); ok {
+			if other, ok := a.(string); ok {
+				return id == other
+			}
+		}
+	}
 
 	if an, aok := toNumber(a); aok {
 		if bn, bok := toNumber(b); bok {
