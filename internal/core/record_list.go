@@ -84,6 +84,7 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 				return false, err
 			}
 			ruleCtx.Relations = ruleRels
+			ruleCtx.RelationIDs = cloneRelationValues(relResolver.raw)
 			ok, err := ruleProg.Match(ruleCtx)
 			if err != nil || !ok {
 				return false, err
@@ -95,6 +96,7 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 			return false, err
 		}
 		filterCtx.Relations = filterRels
+		filterCtx.RelationIDs = cloneRelationValues(relResolver.raw)
 		return filterProg.Match(filterCtx)
 	}
 	if plan.ordered {

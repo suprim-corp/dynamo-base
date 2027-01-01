@@ -13,16 +13,37 @@ type relationResolver struct {
 	cols map[string]map[string]any
 	recs map[string]map[string]map[string]any
 	back map[string][]backRelation
+	raw  map[string]any
 }
 
 func newRelationResolver(app *App) *relationResolver {
-	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}}
+	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}, raw: map[string]any{}}
+}
+
+func cloneRelationValues(values map[string]any) map[string]any {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		switch v := value.(type) {
+		case []any:
+			out[key] = append([]any(nil), v...)
+		case []string:
+			out[key] = append([]string(nil), v...)
+		default:
+			out[key] = value
+		}
+	}
+	return out
 }
 func (a *App) ruleContext(ctx context.Context, col, rec map[string]any, actor *Actor, body map[string]any, rule string) *filter.Context {
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Body: body}
 	if rule != "" {
-		if rels, err := newRelationResolver(a).contextFor(ctx, col, rec, rule); err == nil {
+		resolver := newRelationResolver(a)
+		if rels, err := resolver.contextFor(ctx, col, rec, rule); err == nil {
 			fctx.Relations = rels
+			fctx.RelationIDs = cloneRelationValues(resolver.raw)
 		}
 	}
 	return fctx
@@ -35,7 +56,9 @@ func (r *relationResolver) filterContextFor(ctx context.Context, col, rec map[st
 }
 
 func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, exprs ...string) (map[string]any, error) {
+	r.raw = map[string]any{}
 	joined := strings.Join(exprs, " ")
+	r.captureDirectRelationIDs(ctx, col, rec, joined)
 	if !strings.Contains(joined, ".") {
 		return nil, nil
 	}
@@ -55,7 +78,22 @@ func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any,
 	return out, nil
 }
 
-func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]any, parts []string, actor *Actor, visible bool) (map[string]any, error) {
+func (r *relationResolver) captureDirectRelationIDs(_ context.Context, col, rec map[string]any, expr string) {
+	for _, ident := range filter.Identifiers(expr) {
+		if strings.HasPrefix(ident, "@") || strings.Contains(ident, ".") {
+			continue
+		}
+		field, ok := fieldByName(col, ident)
+		if !ok || field.Type != "relation" {
+			continue
+		}
+		if raw, exists := rec[ident]; exists {
+			r.raw[ident] = raw
+		}
+	}
+}
+
+func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]any, parts []string, actor *Actor, visible bool, prefix ...string) (map[string]any, error) {
 	if len(parts) < 2 {
 		return nil, nil
 	}
@@ -64,6 +102,13 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 	}
 	name := parts[0]
 	field, target, _, err := r.descriptor(ctx, col, name)
+	if raw, ok := rec[name]; ok {
+		rawName := name
+		if len(prefix) > 0 {
+			rawName = prefix[0] + "." + name
+		}
+		r.raw[rawName] = raw
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -89,11 +134,18 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 			}
 		}
 		value := item
+		if len(parts) == 2 {
+			if terminal, ok := fieldByName(target, parts[1]); ok && terminal.Type == "relation" {
+				if raw, exists := item[parts[1]]; exists {
+					r.raw[name+"."+parts[1]] = raw
+				}
+			}
+		}
 		if visible {
 			value = presentRecord(target, item, actor, false)
 		}
 		if len(parts) > 2 {
-			nested, err := r.resolvePath(ctx, target, item, parts[1:], actor, visible)
+			nested, err := r.resolvePath(ctx, target, item, parts[1:], actor, visible, name)
 			if err != nil {
 				return nil, err
 			}
@@ -111,84 +163,6 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		return map[string]any{name: values[0]}, nil
 	}
 	return map[string]any{name: values}, nil
-}
-
-func mergeRelationValue(dst map[string]any, key string, value any) {
-	incomingMap, incomingIsMap := value.(map[string]any)
-	currentMap, currentIsMap := dst[key].(map[string]any)
-	if incomingIsMap && currentIsMap {
-		for child, childValue := range incomingMap {
-			mergeRelationValue(currentMap, child, childValue)
-		}
-		return
-	}
-	incomingList, incomingIsList := value.([]any)
-	currentList, currentIsList := dst[key].([]any)
-	if incomingIsList && currentIsList {
-		incomingHasMaps := relationListHasMaps(incomingList)
-		currentHasMaps := relationListHasMaps(currentList)
-		if incomingHasMaps != currentHasMaps {
-			if incomingHasMaps {
-				dst[key] = incomingList
-			}
-			return
-		}
-		for _, incomingItem := range incomingList {
-			incomingRecord, ok := incomingItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			merged := false
-			for index, currentItem := range currentList {
-				currentRecord, ok := currentItem.(map[string]any)
-				if !ok || strVal(currentRecord, "id") != strVal(incomingRecord, "id") || strVal(currentRecord, "id") == "" {
-					continue
-				}
-				for child, childValue := range incomingRecord {
-					mergeRelationValue(currentRecord, child, childValue)
-				}
-				currentList[index] = currentRecord
-				merged = true
-				break
-			}
-			if !merged {
-				currentList = append(currentList, incomingItem)
-			}
-		}
-		dst[key] = currentList
-		return
-	}
-	if !incomingIsMap && !incomingIsList {
-		if currentIsMap {
-			return
-		}
-		dst[key] = value
-		return
-	}
-	if incomingIsMap {
-		dst[key] = incomingMap
-		return
-	}
-	if _, exists := dst[key]; !exists {
-		dst[key] = value
-	}
-}
-
-func cloneRecord(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in))
-	for key, value := range in {
-		out[key] = value
-	}
-	return out
-}
-
-func relationListHasMaps(items []any) bool {
-	for _, item := range items {
-		if _, ok := item.(map[string]any); ok {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *relationResolver) collection(ctx context.Context, id string) (map[string]any, error) {

@@ -44,6 +44,11 @@ func resolveIdentifier(name string, ctx *Context) (any, error) {
 	}
 
 	parts := strings.Split(name, ".")
+	if ctx.RelationIDs != nil {
+		if raw, ok := ctx.RelationIDs[name]; ok {
+			return raw, nil
+		}
+	}
 	if len(parts) > 1 && ctx.Relations != nil {
 		if related, ok := ctx.Relations[parts[0]]; ok {
 			return pathValue(related, parts[1:]), nil
