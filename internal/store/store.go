@@ -10,6 +10,8 @@ import (
 var (
 	ErrNotFound          = errors.New("not found")
 	ErrConflict          = errors.New("conflict")
+	ErrMigrationNotFound = ErrNotFound
+	ErrMigrationConflict = ErrConflict
 	ErrInvalidCursor     = errors.New("invalid cursor")
 	ErrIndexStateChanged = errors.New("collection index state changed")
 	ErrRecordModified    = errors.New("record modified concurrently")
@@ -136,6 +138,14 @@ type Store interface {
 	ValidateIndexes(ctx context.Context, collectionID string, fields []IndexField) error
 	RebuildIndexes(ctx context.Context, collectionID, generation string, fields []IndexField) (int, error)
 	DeleteIndexGenerationsExcept(ctx context.Context, collectionID, keepGeneration string) error
+
+	ListMigrationMetadata(ctx context.Context) ([]MigrationMetadata, error)
+	GetMigrationMetadata(ctx context.Context, version int64) (MigrationMetadata, error)
+	PutMigrationStatus(ctx context.Context, metadata MigrationMetadata, expectedStatus string) error
+	AcquireMigrationLock(ctx context.Context, operation string, version int64, hostname string, lease time.Duration) (MigrationLock, error)
+	RenewMigrationLock(ctx context.Context, owner string, lease time.Duration) error
+	ReleaseMigrationLock(ctx context.Context, owner string) error
+	GetMigrationLock(ctx context.Context) (MigrationLock, error)
 }
 
 // LogQuery selects structured operational log entries.

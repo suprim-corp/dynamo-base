@@ -3,25 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"log"
-	"log/slog"
-	"net"
-	"net/http"
 	"os"
-	"os/signal"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/suprim-corp/dynamo-base/internal/adminui"
-	"github.com/suprim-corp/dynamo-base/internal/api"
-	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
-	"github.com/suprim-corp/dynamo-base/internal/mailer"
-	"github.com/suprim-corp/dynamo-base/internal/realtime"
+	"github.com/suprim-corp/dynamo-base/internal/migrate"
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
@@ -31,6 +19,9 @@ Usage:
   dynamo-base serve [--http 127.0.0.1:8090]
   dynamo-base superuser upsert <email> <password>
   dynamo-base reindex <collection>
+  dynamo-base migrate apply [--dir migrations] [--allow-destructive]
+  dynamo-base migrate status [--dir migrations]
+  dynamo-base migrate diff [--dir migrations]
 
 Admin UI:
   http://127.0.0.1:8090/_/ (served by the serve command)
@@ -94,6 +85,8 @@ func run(args []string) error {
 		return runSuperuser(args[1:])
 	case "reindex":
 		return runReindex(args[1:])
+	case "migrate":
+		return runMigrate(args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usageText)
 		return nil
@@ -108,143 +101,6 @@ func loadStore(ctx context.Context) (*store.Dynamo, error) {
 		return nil, err
 	}
 	return store.NewDynamo(ctx, cfg)
-}
-
-func runServe(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	httpAddr := fs.String("http", "127.0.0.1:8090", "HTTP listen address")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	apiCfg, err := loadAPIConfig()
-	if err != nil {
-		return err
-	}
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	slog.SetDefault(logger)
-	apiCfg.Logger = logger
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	st, err := loadStore(ctx)
-	if err != nil {
-		return err
-	}
-	var blobs blobstore.Store
-	if bucket := os.Getenv("DYNAMO_BASE_FILES_BUCKET"); bucket != "" {
-		s3Store, err := blobstore.NewS3(ctx, blobstore.S3Config{
-			Bucket:          bucket,
-			Region:          os.Getenv("AWS_REGION"),
-			Endpoint:        os.Getenv("DYNAMO_BASE_FILES_ENDPOINT"),
-			AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
-			SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		})
-		if err != nil {
-			return fmt.Errorf("initialize file storage: %w", err)
-		}
-		blobs = s3Store
-	}
-	app := core.New(st)
-	app.SetBlobStore(blobs)
-	logsEnabled, logRetentionDays, err := loadLogDefaults()
-	if err != nil {
-		return err
-	}
-	app.SetLogDefaults(logsEnabled, logRetentionDays)
-	authPepper, err := loadAuthPepper()
-	if err != nil {
-		return err
-	}
-	if len(authPepper) > 0 {
-		app.SetOTPPepper(authPepper)
-	}
-	totpKey, err := loadTOTPKey()
-	if err != nil {
-		return err
-	}
-	if len(totpKey) > 0 {
-		app.SetTOTPKey(totpKey)
-	}
-	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_OAUTH2_REDIRECT_URLS")); raw != "" {
-		var redirects []string
-		for _, redirectURL := range strings.Split(raw, ",") {
-			if redirectURL = strings.TrimSpace(redirectURL); redirectURL != "" {
-				redirects = append(redirects, redirectURL)
-			}
-		}
-		app.SetOAuth2RedirectURLs(redirects)
-	}
-	policy, err := loadAuthPolicy()
-	if err != nil {
-		return err
-	}
-	app.SetAuthPolicy(policy)
-	app.SetAppInfo(os.Getenv("DYNAMO_BASE_APP_NAME"), os.Getenv("DYNAMO_BASE_APP_URL"))
-	templates, err := mailer.LoadTemplates(os.Getenv("DYNAMO_BASE_MAIL_TEMPLATE_DIR"))
-	if err != nil {
-		return fmt.Errorf("initialize mail templates: %w", err)
-	}
-	app.SetMailTemplates(templates)
-	mail, err := mailer.FromEnv(ctx)
-	if err != nil {
-		return fmt.Errorf("initialize mailer: %w", err)
-	}
-	if mail != nil {
-		app.SetMailer(mail)
-	}
-	consumerOpts := []realtime.Option{realtime.WithInstanceID(os.Getenv("DYNAMO_BASE_STREAM_INSTANCE_ID"))}
-	if namespace := os.Getenv("DYNAMO_BASE_METRICS_NAMESPACE"); namespace != "" {
-		consumerOpts = append(consumerOpts, realtime.WithMetricsNamespace(namespace))
-	}
-	if raw := os.Getenv("DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS"); raw != "" {
-		seconds, parseErr := strconv.Atoi(raw)
-		if parseErr != nil || seconds < 0 {
-			return fmt.Errorf("invalid DYNAMO_BASE_STREAM_RESUME_SKEW_SECONDS %q: must be a non-negative integer", raw)
-		}
-		consumerOpts = append(consumerOpts, realtime.WithResumeClockSkew(time.Duration(seconds)*time.Second))
-	}
-	consumer, err := realtime.NewConsumer(ctx, st, app.PublishRecordChange, consumerOpts...)
-	if err != nil {
-		return fmt.Errorf("initialize realtime consumer: %w", err)
-	}
-	go func() {
-		if err := consumer.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			log.Printf("[realtime] consumer stopped: %v", err)
-		}
-	}()
-
-	handler, err := api.NewWithConfig(app, apiCfg)
-	if err != nil {
-		return err
-	}
-	defer handler.Close()
-
-	srv := &http.Server{
-		Addr:              *httpAddr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		BaseContext: func(net.Listener) context.Context {
-			return ctx
-		},
-	}
-
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-	}()
-
-	log.Printf("dynamo-base serving on http://%s", *httpAddr)
-	log.Printf("admin UI available at http://%s%s", *httpAddr, adminui.BasePath)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 func runReindex(args []string) error {
@@ -269,6 +125,82 @@ func runReindex(args []string) error {
 	}
 	fmt.Printf("Successfully reindexed %d records of collection %q.\n", count, args[0])
 	return nil
+}
+
+func runMigrate(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: dynamo-base migrate <apply|status|diff> [--dir migrations] [--allow-destructive]")
+	}
+	action, dir, allow := args[0], "migrations", false
+	for _, arg := range args[1:] {
+		if arg == "--allow-destructive" {
+			allow = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--dir=") {
+			dir = strings.TrimPrefix(arg, "--dir=")
+			continue
+		}
+		if arg == "--dir" && len(args) > 1 {
+			return fmt.Errorf("--dir requires a value in the form --dir=PATH")
+		}
+		return fmt.Errorf("unknown migrate option %q", arg)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	st, err := loadStore(ctx)
+	if err != nil {
+		return err
+	}
+	runner := migrate.NewRunner(st, dir)
+	switch action {
+	case "apply":
+		if err := runner.Apply(ctx, allow); err != nil {
+			return err
+		}
+		fmt.Println("Migrations applied successfully.")
+		return nil
+	case "status":
+		if allow {
+			return errors.New("--allow-destructive is only valid with migrate apply")
+		}
+		rows, err := runner.Status(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			status := row.Status
+			if row.Drift {
+				status += " (drift)"
+			}
+			fmt.Printf("%06d %-24s %s\n", row.Version, row.Name, status)
+		}
+		return nil
+	case "diff":
+		if allow {
+			return errors.New("--allow-destructive is only valid with migrate apply")
+		}
+		changes, err := runner.Diff(ctx)
+		if err != nil {
+			return err
+		}
+		for _, change := range changes {
+			marker := "~"
+			if change.Kind == "added" {
+				marker = "+"
+			}
+			if change.Kind == "removed" {
+				marker = "-"
+			}
+			fmt.Printf("%s %s: %s\n", marker, change.Collection, change.Detail)
+		}
+		if len(changes) > 0 {
+			return errors.New("schema drift detected")
+		}
+		return nil
+	default:
+		return errors.New("usage: dynamo-base migrate <apply|status|diff> [--dir migrations] [--allow-destructive]")
+	}
 }
 
 func runSuperuser(args []string) error {
