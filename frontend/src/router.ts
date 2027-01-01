@@ -10,6 +10,8 @@ import CollectionsView from './views/CollectionsView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
 import NotFoundView from './views/NotFoundView.vue'
+import RecordEditorView from './views/RecordEditorView.vue'
+import RecordsView from './views/RecordsView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -41,6 +43,24 @@ const routes: RouteRecordRaw[] = [
     name: 'collection-edit',
     component: CollectionEditView,
     meta: { requiresAuth: true, title: 'Edit collection' },
+  },
+  {
+    path: '/collections/:collection/records',
+    name: 'records',
+    component: RecordsView,
+    meta: { requiresAuth: true, title: 'Records' },
+  },
+  {
+    path: '/collections/:collection/records/new',
+    name: 'record-new',
+    component: RecordEditorView,
+    meta: { requiresAuth: true, title: 'New record' },
+  },
+  {
+    path: '/collections/:collection/records/:id',
+    name: 'record-edit',
+    component: RecordEditorView,
+    meta: { requiresAuth: true, title: 'Edit record' },
   },
   {
     path: '/:pathMatch(.*)*',

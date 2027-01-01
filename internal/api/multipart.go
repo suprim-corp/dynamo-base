@@ -140,6 +140,13 @@ func multipartValuesToBody(fields map[string]core.FieldDef, values map[string][]
 			body[key] = raw
 			continue
 		}
+		if raw == "" {
+			switch f.Type {
+			case "number", "select", "relation", "json", "date":
+				body[key] = nil
+				continue
+			}
+		}
 		switch f.Type {
 		case "number":
 			var number json.Number

@@ -91,3 +91,37 @@ export const SAMPLE_SUPERUSERS: CollectionRecord = {
   system: true,
   fields: [],
 }
+
+export class FakeEventSource {
+  static instances: FakeEventSource[] = []
+  readonly url: string
+  closed = false
+  private listeners = new Map<string, Array<(event: Event) => void>>()
+
+  constructor(url: string) {
+    this.url = url
+    FakeEventSource.instances.push(this)
+  }
+
+  addEventListener(type: string, listener: (event: Event) => void): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  emit(type: string, data: unknown): void {
+    const event = { data: typeof data === 'string' ? data : JSON.stringify(data) } as MessageEvent
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event)
+    }
+  }
+
+  close(): void {
+    this.closed = true
+  }
+}
+
+export function installFakeEventSource(): void {
+  FakeEventSource.instances = []
+  vi.stubGlobal('EventSource', FakeEventSource)
+}

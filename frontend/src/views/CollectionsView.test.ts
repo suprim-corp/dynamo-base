@@ -77,6 +77,7 @@ async function mountView(): Promise<MountedView> {
       { path: '/collections', name: 'collections', component: CollectionsView },
       { path: '/collections/new', name: 'collection-new', component: Stub },
       { path: '/collections/:collection', name: 'collection-edit', component: Stub },
+      { path: '/collections/:collection/records', name: 'records', component: Stub },
     ],
   })
   await router.push('/collections')

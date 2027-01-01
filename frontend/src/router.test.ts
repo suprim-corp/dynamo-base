@@ -61,4 +61,31 @@ describe('router guards', () => {
     assert.equal(router.currentRoute.value.params.collection, 'pbc_posts')
     assert.equal(document.title, 'Edit collection - DynamoBase Admin')
   })
+
+  it('resolves record list and editor routes with auth required', async () => {
+    const unauthenticated = createAppRouter(createMemoryHistory())
+    await unauthenticated.push('/collections/pbc_posts/records')
+    assert.equal(unauthenticated.currentRoute.value.name, 'login')
+    assert.equal(
+      unauthenticated.currentRoute.value.query.redirect,
+      '/collections/pbc_posts/records',
+    )
+
+    authState.token = 'token'
+    authState.expiresAt = Date.now() + 60_000
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/collections/pbc_posts/records')
+    assert.equal(router.currentRoute.value.name, 'records')
+    assert.equal(router.currentRoute.value.params.collection, 'pbc_posts')
+    assert.equal(document.title, 'Records - DynamoBase Admin')
+
+    await router.push('/collections/pbc_posts/records/new')
+    assert.equal(router.currentRoute.value.name, 'record-new')
+    assert.equal(document.title, 'New record - DynamoBase Admin')
+
+    await router.push('/collections/pbc_posts/records/rec123')
+    assert.equal(router.currentRoute.value.name, 'record-edit')
+    assert.equal(router.currentRoute.value.params.id, 'rec123')
+    assert.equal(document.title, 'Edit record - DynamoBase Admin')
+  })
 })

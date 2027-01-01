@@ -53,6 +53,11 @@ export async function mountEditorAt(path: string): Promise<MountedEditor> {
         name: 'collection-edit',
         component: CollectionEditView,
       },
+      {
+        path: '/collections/:collection/records',
+        name: 'records',
+        component: Stub,
+      },
     ],
   })
   await router.push(path)

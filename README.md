@@ -373,12 +373,34 @@ The current build ships:
   Saving an update that removes or renames fields, or changes field types,
   asks for confirmation naming the affected fields before persisting.
   Navigating away with unsaved changes also asks for confirmation.
+- the record browser: records list for a collection with search across text
+  fields, a visual condition builder and PocketBase filter expressions,
+  sorting, per-page selection and
+  cursor pagination (`cursor`/`nextCursor`) with automatic fallback to
+  `page`/`perPage` when the server rejects cursor mode for a sort. Columns are
+  selectable per view, rows can be selected for confirmed bulk delete, and
+  empty/loading/error states are explicit. Live updates refresh the active
+  list through `/api/realtime` (connect, `PB_CONNECT`, authenticated subscribe)
+  with a pause/resume control;
+- the record editor: forms generated from the collection schema for text,
+  email, URL, rich-text HTML, number, boolean, date, single/multi select,
+  JSON, single/multi relation, file and password fields. Relations use a
+  searchable picker with expand previews; files support upload, download,
+  removal/restore and protected-file tokens; passwords stay blank on edit
+  unless replaced and are sent with `passwordConfirm`; JSON/number/date
+  inputs are converted to typed API values. Server validation errors map back
+  to field controls, deletes require confirmation, dirty navigation asks for
+  confirmation, and realtime updates reload clean forms automatically while
+  preserving dirty edits behind an explicit reload notice. New records
+  redirect to their generated record URL.
 
-Record management and operational screens are follow-up slices of issue #9.
+Operational screens (auth settings, settings, logs, backups and the realtime
+monitor) are the follow-up slice of issue #9.
 
 Serving behavior:
 
-- `/_/` and client-side routes such as `/_/collections` return `index.html`
+- `/_/` and client-side routes such as `/_/collections` or
+  `/_/collections/{id}/records/{id}` return `index.html`
   with `Cache-Control: no-cache` and an `ETag`.
 - Hashed files under `/_/assets/` use
   `Cache-Control: public, max-age=31536000, immutable`; missing assets, the

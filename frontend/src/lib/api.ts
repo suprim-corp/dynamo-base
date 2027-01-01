@@ -68,8 +68,10 @@ export async function apiRequest<T>(path: string, options: ApiOptions = {}): Pro
   const query = params.toString()
   const url = `/api${path}${query ? `?${query}` : ''}`
 
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers }
-  if (options.body !== undefined) {
+  if (options.body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json'
   }
   if (!options.skipAuth) {
@@ -81,10 +83,16 @@ export async function apiRequest<T>(path: string, options: ApiOptions = {}): Pro
 
   let response: Response
   try {
+    const body =
+      options.body === undefined
+        ? undefined
+        : isFormData
+          ? (options.body as FormData)
+          : JSON.stringify(options.body)
     response = await fetch(url, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body,
       signal: options.signal,
     })
   } catch (error) {
