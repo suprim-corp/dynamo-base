@@ -84,6 +84,14 @@ func (r *Runner) Diff(ctx context.Context) ([]Change, error) {
 					id = byName[id]
 				}
 				if id == "" {
+					for key, col := range desired {
+						if key == op.ID || stringValue(col["name"]) == op.ID {
+							id = key
+							break
+						}
+					}
+				}
+				if id == "" {
 					if migrationApplied {
 						continue
 					}

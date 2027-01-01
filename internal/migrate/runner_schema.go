@@ -71,6 +71,9 @@ func normalizeCollectionForCompare(col map[string]any) map[string]any {
 	}
 	if at, ok := out["authToken"].(map[string]any); ok && sameJSON(at["duration"], int64(432000)) {
 		delete(at, "duration")
+		if len(at) == 0 {
+			delete(out, "authToken")
+		}
 	}
 	if stringValue(out["type"]) == "auth" {
 		if stringValue(out["authRule"]) == "" {
