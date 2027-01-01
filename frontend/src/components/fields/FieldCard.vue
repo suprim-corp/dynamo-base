@@ -38,7 +38,7 @@ function onTypeChange(event: Event): void {
           type="button"
           class="btn-small"
           :disabled="!canMoveUp"
-          :aria-label="`Move ${field.name || 'field'} up`"
+          :aria-label="`Move up ${field.name || 'field'}`"
           @click="emit('move-up')"
         >
           Move up
@@ -47,7 +47,7 @@ function onTypeChange(event: Event): void {
           type="button"
           class="btn-small"
           :disabled="!canMoveDown"
-          :aria-label="`Move ${field.name || 'field'} down`"
+          :aria-label="`Move down ${field.name || 'field'}`"
           @click="emit('move-down')"
         >
           Move down

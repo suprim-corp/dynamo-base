@@ -116,13 +116,13 @@ describe('CollectionFieldsEditor', () => {
     const system = editableField({ id: 'f_tail', name: 'tokenKey', type: 'text', system: true })
     const { wrapper, vm } = mountEditor([first, second, system])
 
-    const moveDown = wrapper.get(`button[aria-label="Move first down"]`)
+    const moveDown = wrapper.get(`button[aria-label="Move down first"]`)
     await moveDown.trigger('click')
     assert.deepEqual(
       vm.fields.map((field) => field.name),
       ['second', 'first', 'tokenKey'],
     )
-    const lastMoveDown = wrapper.get(`button[aria-label="Move first down"]`)
+    const lastMoveDown = wrapper.get(`button[aria-label="Move down first"]`)
     assert.equal((lastMoveDown.element as HTMLButtonElement).disabled, true)
 
     const remove = wrapper.get(`button[aria-label="Remove second"]`)

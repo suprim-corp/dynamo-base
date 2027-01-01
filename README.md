@@ -446,6 +446,14 @@ Component and unit tests run with `cd frontend && bun run test`. The
 architecture decision is recorded in
 [`docs/adr/0001-admin-ui-architecture.md`](docs/adr/0001-admin-ui-architecture.md).
 
+The repository has no automated browser end-to-end suite. Admin UI releases are
+checked manually in a real browser against `dynamo-base serve` on DynamoDB Local
+with an S3-compatible endpoint for files: sign-in, collection and relation/file
+field creation, record create/edit with relation and upload, file download,
+expand, realtime events, settings, logs, backups and sign-out. Each screen is
+scanned with axe-core (WCAG 2.1 A/AA plus best practices) and checked for
+horizontal overflow at 390, 768 and 1280 px widths.
+
 ## Files and S3
 
 `file` fields support PocketBase-style options: `maxSelect` (default 1),
