@@ -148,9 +148,20 @@ function presetScopes(name: string): string {
             type="text"
             autocomplete="off"
             spellcheck="false"
+            :disabled="provider.noScopes"
             :placeholder="presetScopes(provider.name) || 'openid email profile'"
           />
-          <p class="option-hint">Leave blank to use the provider defaults.</p>
+          <p class="option-hint">
+            {{
+              provider.noScopes
+                ? 'No scope is requested. Uncheck the option below to use the provider defaults.'
+                : 'Leave blank to use the provider defaults.'
+            }}
+          </p>
+          <label class="option-check">
+            <input v-model="provider.noScopes" type="checkbox" @change="provider.scopes = ''" />
+            Request no scopes
+          </label>
         </div>
       </div>
       <label class="option-check">

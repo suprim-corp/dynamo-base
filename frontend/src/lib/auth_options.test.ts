@@ -8,6 +8,7 @@ import {
   supportsOAuth2,
 } from './auth_options'
 import { authOptionsPayload, validateAuthOptions } from './auth_options_payload'
+import { buildCreatePayload, duplicateCollectionForm } from './collection_form'
 
 describe('auth options', () => {
   it('reads collection options and falls back to defaults', () => {
@@ -127,6 +128,61 @@ describe('auth options', () => {
       },
     })
     state.providers[0].scopes = ''
+    const payload = authOptionsPayload(state)
+    const provider = (payload.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
+    assert.equal(provider.scopes, null)
+  })
+
+  it('keeps an explicit empty scopes list distinct from absent scopes', () => {
+    const stored = authOptionsFromCollection({
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'a', clientSecretEnv: 'GH_SECRET', scopes: [] }],
+      },
+    })
+    assert.equal(stored.providers[0].noScopes, true)
+    const kept = authOptionsPayload(stored)
+    const keptProvider = (kept.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
+    assert.deepEqual(keptProvider.scopes, [])
+
+    const absent = authOptionsFromCollection({
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'a', clientSecretEnv: 'GH_SECRET' }],
+      },
+    })
+    assert.equal(absent.providers[0].noScopes, false)
+    const omitted = authOptionsPayload(absent)
+    const omittedProvider = (omitted.oauth2 as { providers: Record<string, unknown>[] })
+      .providers[0]
+    assert.equal('scopes' in omittedProvider, false)
+  })
+
+  it('round-trips an explicit empty scopes list through a duplicate', () => {
+    const source = {
+      id: 'col_members',
+      name: 'members',
+      type: 'auth',
+      fields: [],
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'a', clientSecretEnv: 'GH_SECRET', scopes: [] }],
+      },
+    }
+    const form = duplicateCollectionForm(source)
+    const payload = buildCreatePayload(form)
+    const provider = (payload.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
+    assert.deepEqual(provider.scopes, [])
+  })
+
+  it('switches back to defaults when "no scopes" is cleared', () => {
+    const state = authOptionsFromCollection({
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'a', clientSecretEnv: 'GH_SECRET', scopes: [] }],
+      },
+    })
+    state.providers[0].noScopes = false
     const payload = authOptionsPayload(state)
     const provider = (payload.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
     assert.equal(provider.scopes, null)

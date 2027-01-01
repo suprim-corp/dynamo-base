@@ -7,6 +7,10 @@ export interface OAuth2ProviderState {
   tokenURL: string
   userInfoURL: string
   scopes: string
+  // The server distinguishes three states: scopes absent (use preset defaults), an
+  // explicit empty list (send no scope) and an explicit list. Blank text alone cannot
+  // tell the first two apart, so the empty-list state is tracked separately.
+  noScopes: boolean
   // True when the stored provider carried explicit scopes. Clearing them then sends
   // null so the server falls back to its defaults instead of an empty override.
   hadScopes: boolean
@@ -79,6 +83,7 @@ export function emptyProvider(): OAuth2ProviderState {
     tokenURL: '',
     userInfoURL: '',
     scopes: '',
+    noScopes: false,
     hadScopes: false,
     pkce: true,
   }
@@ -102,6 +107,7 @@ export function emptyAuthOptions(): AuthOptionsState {
 function providerFromRaw(raw: unknown): OAuth2ProviderState {
   const provider = asRecord(raw)
   const scopes = stringList(provider.scopes)
+  const storedExplicitly = Array.isArray(provider.scopes)
   return {
     name: asString(provider.name),
     displayName: asString(provider.displayName),
@@ -111,7 +117,8 @@ function providerFromRaw(raw: unknown): OAuth2ProviderState {
     tokenURL: asString(provider.tokenURL),
     userInfoURL: asString(provider.userInfoURL),
     scopes: scopes.join(' '),
-    hadScopes: scopes.length > 0,
+    noScopes: storedExplicitly && scopes.length === 0,
+    hadScopes: storedExplicitly,
     pkce: provider.pkce !== false,
   }
 }

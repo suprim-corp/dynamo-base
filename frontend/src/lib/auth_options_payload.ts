@@ -154,8 +154,10 @@ export function validateAuthOptions(
   return errors
 }
 
-// Blank URLs are sent as empty strings and blank scopes are omitted, so the server keeps
-// applying its built-in defaults. Sending an empty scopes array would replace them.
+// Blank URLs are sent as empty strings. Scopes map to the server's three states:
+// a list is sent as is, "no scopes" is an explicit empty list that disables the preset,
+// and blank scopes are omitted (or nulled when stored scopes were cleared) so the
+// server keeps applying its built-in defaults.
 function providerPayload(provider: OAuth2ProviderState): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     name: provider.name.trim(),
@@ -170,6 +172,8 @@ function providerPayload(provider: OAuth2ProviderState): Record<string, unknown>
   const scopes = splitWords(provider.scopes)
   if (scopes.length > 0) {
     payload.scopes = scopes
+  } else if (provider.noScopes) {
+    payload.scopes = []
   } else if (provider.hadScopes) {
     payload.scopes = null
   }
