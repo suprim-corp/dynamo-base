@@ -125,10 +125,17 @@ func mergeRelationValue(dst map[string]any, key string, value any) {
 	incomingList, incomingIsList := value.([]any)
 	currentList, currentIsList := dst[key].([]any)
 	if incomingIsList && currentIsList {
+		incomingHasMaps := relationListHasMaps(incomingList)
+		currentHasMaps := relationListHasMaps(currentList)
+		if incomingHasMaps != currentHasMaps {
+			if incomingHasMaps {
+				dst[key] = incomingList
+			}
+			return
+		}
 		for _, incomingItem := range incomingList {
 			incomingRecord, ok := incomingItem.(map[string]any)
 			if !ok {
-				currentList = append(currentList, incomingItem)
 				continue
 			}
 			merged := false
@@ -152,9 +159,6 @@ func mergeRelationValue(dst map[string]any, key string, value any) {
 		return
 	}
 	if !incomingIsMap && !incomingIsList {
-		// A resolved nested relation map contains more useful data than a
-		// shallow scalar encountered later. Keep it, while still allowing a
-		// scalar to replace an unresolved value.
 		if currentIsMap {
 			return
 		}
@@ -177,6 +181,16 @@ func cloneRecord(in map[string]any) map[string]any {
 	}
 	return out
 }
+
+func relationListHasMaps(items []any) bool {
+	for _, item := range items {
+		if _, ok := item.(map[string]any); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *relationResolver) collection(ctx context.Context, id string) (map[string]any, error) {
 	if col, ok := r.cols[id]; ok {
 		return col, nil
