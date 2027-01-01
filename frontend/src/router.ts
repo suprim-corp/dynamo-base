@@ -5,13 +5,17 @@ import {
   type RouterHistory,
 } from 'vue-router'
 import { isSessionValid } from './lib/auth'
+import BackupsView from './views/BackupsView.vue'
 import CollectionEditView from './views/CollectionEditView.vue'
 import CollectionsView from './views/CollectionsView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
+import LogsView from './views/LogsView.vue'
 import NotFoundView from './views/NotFoundView.vue'
+import RealtimeView from './views/RealtimeView.vue'
 import RecordEditorView from './views/RecordEditorView.vue'
 import RecordsView from './views/RecordsView.vue'
+import SettingsView from './views/SettingsView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -61,6 +65,30 @@ const routes: RouteRecordRaw[] = [
     name: 'record-edit',
     component: RecordEditorView,
     meta: { requiresAuth: true, title: 'Edit record' },
+  },
+  {
+    path: '/settings',
+    name: 'settings',
+    component: SettingsView,
+    meta: { requiresAuth: true, title: 'Settings' },
+  },
+  {
+    path: '/logs',
+    name: 'logs',
+    component: LogsView,
+    meta: { requiresAuth: true, title: 'Logs' },
+  },
+  {
+    path: '/backups',
+    name: 'backups',
+    component: BackupsView,
+    meta: { requiresAuth: true, title: 'Backups' },
+  },
+  {
+    path: '/realtime',
+    name: 'realtime',
+    component: RealtimeView,
+    meta: { requiresAuth: true, title: 'Realtime monitor' },
   },
   {
     path: '/:pathMatch(.*)*',

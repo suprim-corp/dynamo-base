@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (issue #9, foundation and collection builder slices).
+Accepted (issue #9, foundation, collection builder, record browser and
+operations slices).
 
 ## Context
 
@@ -104,7 +105,11 @@ navigation.
   delete confirmations, realtime refresh/pause, typed JSON/multipart form
   payloads, relation picking/expand labels, file upload/remove/protected token
   handling, password/validation behavior, unsaved guards and realtime editor
-  notices. Go tests cover the embedded handler, SPA fallback, cache headers,
+  notices. Operations tests cover the settings patch diff and server error
+  mapping, log filters, cursor paging and empty-page following, backup status
+  rendering (including the unsupported-endpoint state), the realtime monitor
+  subscribe/pause/clear flow and the auth options editor (no client secret in
+  any payload). Go tests cover the embedded handler, SPA fallback, cache headers,
   ETag handling, method restrictions, traversal rejection, multipart clearing
   semantics and coexistence with API CSP headers.
 
@@ -126,5 +131,9 @@ navigation.
 - Storing the bearer token in `localStorage` is consistent with PocketBase's
   admin, but means XSS would expose the token; the strict CSP and escaped
   Vue interpolation are the primary mitigations.
-- Admin screens must not be added as placeholders: later slices add collection
-  management, record browsing/editing and operational views against real APIs.
+- Admin screens must not be added as placeholders: every screen talks to a real
+  API. Restore is deliberately absent from the backups screen because the
+  server only exposes metadata; restore stays an AWS-side operation.
+- Authentication options never carry secret values. OAuth2 providers reference
+  an environment variable name (`clientSecretEnv`) and the UI has no field for a
+  raw secret.

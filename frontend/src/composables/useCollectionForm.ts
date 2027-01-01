@@ -13,6 +13,8 @@ import {
   type OriginalFieldInfo,
   type SaveResult,
 } from '../lib/collection_form'
+import { supportsOAuth2 } from '../lib/auth_options'
+import { authOptionsPayload } from '../lib/auth_options_payload'
 import { rulesPayload } from '../lib/collection_rules'
 import {
   collectionErrorMessage,
@@ -43,6 +45,7 @@ export function useCollectionForm() {
   const fieldsError = ref('')
   const fieldErrorsMap = ref<Record<string, string>>({})
   const ruleErrors = ref<Partial<Record<RuleKey, string>>>({})
+  const authErrors = ref<Record<string, string>>({})
 
   const baseline = ref('')
   const hasBaseline = ref(false)
@@ -54,6 +57,7 @@ export function useCollectionForm() {
       type: form.type,
       fields: form.fields.map(toFieldPayload),
       rules: rulesPayload(form.rules),
+      auth: form.type === 'auth' ? authOptionsPayload(form.auth, supportsOAuth2(form.name)) : null,
     })
   }
 
@@ -73,6 +77,7 @@ export function useCollectionForm() {
     fieldsError.value = ''
     fieldErrorsMap.value = {}
     ruleErrors.value = {}
+    authErrors.value = {}
   }
 
   function finishLoad(): void {
@@ -82,11 +87,7 @@ export function useCollectionForm() {
   }
 
   function applyExisting(collection: CollectionRecord): void {
-    const next = collectionToForm(collection)
-    form.name = next.name
-    form.type = next.type
-    form.fields = next.fields
-    form.rules = next.rules
+    Object.assign(form, collectionToForm(collection))
     exists.value = true
     isSystem.value = Boolean(collection.system)
     currentId.value = String(collection.id ?? '')
@@ -118,22 +119,14 @@ export function useCollectionForm() {
           return
         }
         collections.value = list
-        const next = duplicateCollectionForm(source)
-        form.name = next.name
-        form.type = next.type
-        form.fields = next.fields
-        form.rules = next.rules
+        Object.assign(form, duplicateCollectionForm(source))
       } else {
         const list = await listPromise
         if (sequence !== loadSequence) {
           return
         }
         collections.value = list
-        const next = newCollectionForm()
-        form.name = next.name
-        form.type = next.type
-        form.fields = next.fields
-        form.rules = next.rules
+        Object.assign(form, newCollectionForm())
       }
       finishLoad()
     } catch (error) {
@@ -179,11 +172,13 @@ export function useCollectionForm() {
     typeError.value = validation.typeError
     fieldErrorsMap.value = validation.fieldErrors
     ruleErrors.value = validation.ruleErrors
+    authErrors.value = validation.authErrors
     return (
       validation.nameError === '' &&
       validation.typeError === '' &&
       Object.keys(validation.fieldErrors).length === 0 &&
-      Object.keys(validation.ruleErrors).length === 0
+      Object.keys(validation.ruleErrors).length === 0 &&
+      Object.keys(validation.authErrors).length === 0
     )
   }
 
@@ -217,6 +212,7 @@ export function useCollectionForm() {
         typeError,
         fieldsError,
         ruleErrors,
+        authErrors,
       })
       return null
     } finally {
@@ -241,6 +237,7 @@ export function useCollectionForm() {
     fieldsError,
     fieldErrorsMap,
     ruleErrors,
+    authErrors,
     isDirty,
     loadNew,
     loadExisting,

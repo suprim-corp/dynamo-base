@@ -47,6 +47,10 @@ export async function mountEditorAt(path: string): Promise<MountedEditor> {
     routes: [
       { path: '/', name: 'home', component: Stub },
       { path: '/collections', name: 'collections', component: Stub },
+      { path: '/logs', name: 'logs', component: Stub },
+      { path: '/backups', name: 'backups', component: Stub },
+      { path: '/realtime', name: 'realtime', component: Stub },
+      { path: '/settings', name: 'settings', component: Stub },
       { path: '/collections/new', name: 'collection-new', component: CollectionEditView },
       {
         path: '/collections/:collection',

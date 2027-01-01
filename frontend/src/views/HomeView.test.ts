@@ -36,6 +36,10 @@ async function mountHome() {
     routes: [
       { path: '/', name: 'home', component: HomeView },
       { path: '/collections', name: 'collections', component: HomeView },
+      { path: '/logs', name: 'logs', component: HomeView },
+      { path: '/backups', name: 'backups', component: HomeView },
+      { path: '/realtime', name: 'realtime', component: HomeView },
+      { path: '/settings', name: 'settings', component: HomeView },
       { path: '/login', name: 'login', component: HomeView },
     ],
   })

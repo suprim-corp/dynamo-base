@@ -8,9 +8,15 @@ export interface CollectionErrorSink {
   typeError: Ref<string>
   fieldsError: Ref<string>
   ruleErrors: Ref<Partial<Record<RuleKey, string>>>
+  authErrors: Ref<Record<string, string>>
 }
 
 const KNOWN_KEYS = ['name', 'type', 'fields', ...RULE_KEYS]
+const AUTH_PREFIXES = ['passwordAuth', 'otp', 'mfa', 'oauth2']
+
+function isAuthKey(key: string): boolean {
+  return AUTH_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}.`))
+}
 
 export function applyCollectionSaveError(error: unknown, sink: CollectionErrorSink): void {
   if (!(error instanceof ApiError)) {
@@ -42,8 +48,17 @@ export function applyCollectionSaveError(error: unknown, sink: CollectionErrorSi
   }
   sink.ruleErrors.value = ruleMap
 
+  const authMap: Record<string, string> = {}
+  for (const [key, message] of Object.entries(fields)) {
+    if (isAuthKey(key)) {
+      authMap[key] = message
+      mapped = true
+    }
+  }
+  sink.authErrors.value = authMap
+
   for (const key of Object.keys(fields)) {
-    if (!KNOWN_KEYS.includes(key)) {
+    if (!KNOWN_KEYS.includes(key) && !isAuthKey(key)) {
       unknown = true
     }
   }

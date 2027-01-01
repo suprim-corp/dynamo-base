@@ -15,6 +15,19 @@ const collectionsActive = computed(
   () => route.path === '/collections' || route.path.startsWith('/collections/'),
 )
 
+interface NavItem {
+  name: string
+  label: string
+  to: string
+}
+
+const operationsNav: NavItem[] = [
+  { name: 'logs', label: 'Logs', to: '/logs' },
+  { name: 'backups', label: 'Backups', to: '/backups' },
+  { name: 'realtime', label: 'Realtime', to: '/realtime' },
+  { name: 'settings', label: 'Settings', to: '/settings' },
+]
+
 async function signOut(): Promise<void> {
   logout()
   await router.replace({ name: 'login' })
@@ -47,6 +60,16 @@ async function signOut(): Promise<void> {
               to="/collections"
             >
               Collections
+            </RouterLink>
+            <RouterLink
+              v-for="item in operationsNav"
+              :key="item.name"
+              class="nav-link"
+              :class="{ active: route.name === item.name }"
+              :aria-current="route.name === item.name ? 'page' : undefined"
+              :to="item.to"
+            >
+              {{ item.label }}
             </RouterLink>
           </nav>
         </div>
@@ -101,9 +124,12 @@ async function signOut(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .nav-link {
+  white-space: nowrap;
   color: var(--muted);
   text-decoration: none;
   font-size: 14px;
@@ -199,6 +225,15 @@ async function signOut(): Promise<void> {
 @media (max-width: 560px) {
   .shell-header-inner {
     padding: 8px 16px;
+  }
+
+  .shell-left {
+    gap: 8px;
+    width: 100%;
+  }
+
+  .shell-nav {
+    width: 100%;
   }
 
   .shell-main {

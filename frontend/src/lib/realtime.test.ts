@@ -116,6 +116,40 @@ describe('connectRealtime', () => {
     assert.equal(source.closed, true)
   })
 
+  it('keeps the live stream when a superseded subscription fails late', async () => {
+    installEventSource()
+    const pending: Array<(response: Response) => void> = []
+    mockFetch((url, init) => {
+      if (url === '/api/realtime' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          pending.push(resolve)
+        })
+      }
+      return undefined
+    })
+    const statuses: string[] = []
+    connectRealtime({
+      topic: 'col_posts/*',
+      onEvent: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    })
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'client-1' })
+    source.emit('PB_CONNECT', { clientId: 'client-2' })
+    await flush()
+    assert.equal(pending.length, 2)
+
+    const [resolveFirst, resolveSecond] = pending
+    resolveSecond(new Response(null, { status: 204 }))
+    await flush()
+    resolveFirst(jsonResponse(403, { status: 403, message: 'Old', data: {} }))
+    await flush()
+
+    assert.equal(source.closed, false)
+    assert.equal(statuses.at(-1), 'live')
+    assert.equal(statuses.includes('error'), false)
+  })
+
   it('marks the status as reconnecting on transport errors', () => {
     installEventSource()
     const statuses: string[] = []

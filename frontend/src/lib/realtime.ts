@@ -85,10 +85,16 @@ export function connectRealtime(options: RealtimeOptions): RealtimeConnection {
 
   setStatus('connecting')
 
+  // Each reconnect sends a new PB_CONNECT. Only the latest subscription POST may change the
+  // status or close the stream; a late result from a superseded client is ignored.
+  let generation = 0
+
   source.addEventListener('PB_CONNECT', (event) => {
     if (closed) {
       return
     }
+    generation += 1
+    const current = generation
     const clientId = parseConnectId((event as MessageEvent).data)
     if (clientId === '') {
       setStatus('error')
@@ -99,13 +105,16 @@ export function connectRealtime(options: RealtimeOptions): RealtimeConnection {
       body: { clientId, subscriptions: [options.topic] },
     })
       .then(() => {
-        setStatus('live')
+        if (current === generation) {
+          setStatus('live')
+        }
       })
       .catch(() => {
-        setStatus('error')
-        if (!closed) {
-          source.close()
+        if (current !== generation || closed) {
+          return
         }
+        setStatus('error')
+        source.close()
       })
   })
 

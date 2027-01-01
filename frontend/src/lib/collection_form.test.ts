@@ -8,6 +8,7 @@ import {
   duplicateCollectionForm,
   validateCollectionForm,
 } from './collection_form'
+import { emptyAuthOptions } from './auth_options'
 import { emptyRules, rulesFromCollection, rulesPayload, validateRules } from './collection_rules'
 import type { CollectionRecord } from './collections'
 
@@ -97,6 +98,7 @@ describe('collection rules and form helpers', () => {
       type: 'base' as const,
       fields: [],
       rules: emptyRules(),
+      auth: emptyAuthOptions(),
     }
     assert.equal(
       validateCollectionForm(form, { exists: false, isSystem: false, originalName: '' }).nameError,

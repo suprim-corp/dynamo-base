@@ -1,3 +1,10 @@
+import {
+  authOptionsFromCollection,
+  emptyAuthOptions,
+  supportsOAuth2,
+  type AuthOptionsState,
+} from './auth_options'
+import { authOptionsPayload, validateAuthOptions } from './auth_options_payload'
 import { toFieldPayload, validateFields } from './collection_fields'
 import { duplicateField, editableField, type EditableField } from './collection_field_types'
 import {
@@ -14,6 +21,7 @@ export interface CollectionFormState {
   type: CollectionType
   fields: EditableField[]
   rules: RulesMap
+  auth: AuthOptionsState
 }
 
 export interface CollectionFormValidation {
@@ -21,6 +29,7 @@ export interface CollectionFormValidation {
   typeError: string
   fieldErrors: Record<string, string>
   ruleErrors: Partial<Record<RuleKey, string>>
+  authErrors: Record<string, string>
 }
 
 export interface SaveResult {
@@ -75,6 +84,7 @@ export function newCollectionForm(): CollectionFormState {
     type: 'base',
     fields: [],
     rules: emptyRules(),
+    auth: emptyAuthOptions(),
   }
 }
 
@@ -84,6 +94,7 @@ export function collectionToForm(collection: CollectionRecord): CollectionFormSt
     type: formType(collection.type),
     fields: sourceFields(collection),
     rules: rulesFromCollection(collection),
+    auth: authOptionsFromCollection(collection),
   }
 }
 
@@ -106,7 +117,15 @@ export function duplicateCollectionForm(collection: CollectionRecord): Collectio
     type: formType(collection.type),
     fields,
     rules: rulesFromCollection(collection),
+    auth: authOptionsFromCollection(collection),
   }
+}
+
+function authPayload(form: CollectionFormState): Record<string, unknown> {
+  if (form.type !== 'auth') {
+    return {}
+  }
+  return authOptionsPayload(form.auth, supportsOAuth2(form.name))
 }
 
 export function buildCreatePayload(form: CollectionFormState): Record<string, unknown> {
@@ -121,6 +140,7 @@ export function buildCreatePayload(form: CollectionFormState): Record<string, un
     type: form.type,
     fields,
     ...rulesPayload(form.rules),
+    ...authPayload(form),
   }
 }
 
@@ -133,6 +153,7 @@ export function buildUpdatePayload(form: CollectionFormState): Record<string, un
     name: form.name.trim(),
     fields,
     ...rulesPayload(form.rules),
+    ...authPayload(form),
   }
 }
 
@@ -151,6 +172,8 @@ export function validateCollectionForm(
     typeError: '',
     fieldErrors: {},
     ruleErrors: validateRules(form.rules),
+    authErrors:
+      form.type === 'auth' ? validateAuthOptions(form.auth, supportsOAuth2(form.name)) : {},
   }
   const name = form.name.trim()
   const existingSuperusers =
