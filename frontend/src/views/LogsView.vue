@@ -22,6 +22,16 @@ async function clear(): Promise<void> {
   await reset()
 }
 
+async function goPrev(): Promise<void> {
+  selected.value = null
+  await prev()
+}
+
+async function goNext(): Promise<void> {
+  selected.value = null
+  await next()
+}
+
 onMounted(() => {
   void fetchAppName().then((name) => {
     appName.value = name
@@ -106,11 +116,11 @@ onMounted(() => {
     </div>
 
     <nav v-if="canPrev || canNext" class="pager" aria-label="Log pages">
-      <button type="button" class="btn-secondary" :disabled="!canPrev || loading" @click="prev">
+      <button type="button" class="btn-secondary" :disabled="!canPrev || loading" @click="goPrev">
         Previous
       </button>
       <span class="pager-info">Page {{ pageIndex + 1 }}</span>
-      <button type="button" class="btn-secondary" :disabled="!canNext || loading" @click="next">
+      <button type="button" class="btn-secondary" :disabled="!canNext || loading" @click="goNext">
         Next
       </button>
     </nav>

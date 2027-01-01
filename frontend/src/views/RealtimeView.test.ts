@@ -150,6 +150,40 @@ describe('RealtimeView', () => {
     assert.match(wrapper.text(), /Not connected/)
   })
 
+  it('ignores a late result from a superseded subscription', async () => {
+    const pending: Array<(response: Response) => void> = []
+    mockFetch((url, init) => {
+      const path = urlPath(url)
+      if (path === '/api/settings') {
+        return jsonResponse(200, SETTINGS_RESPONSE)
+      }
+      if (path === '/api/realtime' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          pending.push(resolve)
+        })
+      }
+      return undefined
+    })
+    const wrapper = await mountMonitor()
+    await connect(wrapper, 'posts')
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'client-1' })
+    await flushPromises()
+    source.emit('PB_CONNECT', { clientId: 'client-2' })
+    await flushPromises()
+    assert.equal(pending.length, 2)
+
+    const [resolveFirst, resolveSecond] = pending
+    resolveSecond(new Response(null, { status: 204 }))
+    await flushPromises()
+    resolveFirst(jsonResponse(403, { status: 403, message: 'Old client.', data: {} }))
+    await flushPromises()
+
+    assert.equal(source.closed, false)
+    assert.match(wrapper.text(), /Live/)
+    assert.doesNotMatch(wrapper.text(), /Old client\./)
+  })
+
   it('reports a rejected subscription', async () => {
     mockFetch((url, init) => {
       const path = urlPath(url)

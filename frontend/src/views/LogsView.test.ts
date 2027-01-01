@@ -117,6 +117,44 @@ describe('LogsView', () => {
     assert.match(wrapper.text(), /first page/)
   })
 
+  it('closes the detail panel when paging', async () => {
+    mockFetch((url) => {
+      const path = urlPath(url)
+      if (path === '/api/settings') {
+        return jsonResponse(200, SETTINGS_RESPONSE)
+      }
+      if (path === '/api/logs') {
+        if (url.includes('cursor=next1')) {
+          return jsonResponse(200, { items: [entry('l3', 'warn', 'second page')] })
+        }
+        return jsonResponse(200, {
+          items: [entry('l1', 'error', 'first page')],
+          nextCursor: 'next1',
+        })
+      }
+      return undefined
+    })
+    const wrapper = await mountLogs()
+    const viewButton = wrapper.find('tbody button')
+    await viewButton.trigger('click')
+    const openDetail = wrapper.find('.log-detail')
+    assert.ok(openDetail.exists())
+
+    const nextButton = wrapper.findAll('.pager button')[1]
+    await nextButton.trigger('click')
+    await flushPromises()
+    const afterNext = wrapper.find('.log-detail')
+    assert.equal(afterNext.exists(), false)
+
+    const secondView = wrapper.find('tbody button')
+    await secondView.trigger('click')
+    const prevButton = wrapper.findAll('.pager button')[0]
+    await prevButton.trigger('click')
+    await flushPromises()
+    const afterPrev = wrapper.find('.log-detail')
+    assert.equal(afterPrev.exists(), false)
+  })
+
   it('follows cursors past empty pages that the server bounds by scan budget', async () => {
     const cursors: string[] = []
     mockFetch((url) => {

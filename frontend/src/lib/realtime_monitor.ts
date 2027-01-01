@@ -104,7 +104,16 @@ export function connectMonitor(options: MonitorOptions): MonitorConnection {
     })
   }
 
+  // Each reconnect sends a new PB_CONNECT. Only the latest subscription POST may change the
+  // status or close the stream; a late result from a superseded client is ignored.
+  let generation = 0
+
   source.addEventListener('PB_CONNECT', (event) => {
+    if (closed) {
+      return
+    }
+    generation += 1
+    const current = generation
     const clientId = parseClientId((event as MessageEvent).data)
     if (clientId === '') {
       status('error', 'The server did not return a client id.')
@@ -115,14 +124,17 @@ export function connectMonitor(options: MonitorOptions): MonitorConnection {
       body: { clientId, subscriptions: options.topics },
     })
       .then(() => {
-        status('live')
+        if (current === generation) {
+          status('live')
+        }
       })
       .catch((failure: unknown) => {
+        if (current !== generation || closed) {
+          return
+        }
         const message = failure instanceof Error ? failure.message : 'Subscription failed.'
         status('error', message)
-        if (!closed) {
-          source.close()
-        }
+        source.close()
       })
   })
 
