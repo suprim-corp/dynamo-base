@@ -124,6 +124,10 @@ type App struct {
 	oauth2SecretResolver func(string) string
 	oauth2RedirectURLs   []string
 	oauth2HTTPClient     *http.Client
+
+	// batch is set on the per-attempt App copy used by ExecuteBatch; record
+	// side effects that must wait for the commit are queued on it.
+	batch *batchEffects
 }
 
 // New creates an App backed by the provided store.

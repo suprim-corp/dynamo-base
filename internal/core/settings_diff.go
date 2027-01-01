@@ -65,6 +65,22 @@ func settingsOverrides(defaults, effective Settings) map[string]any {
 	if len(auth) > 0 {
 		out["auth"] = auth
 	}
+	batch := map[string]any{}
+	if effective.Batch.Enabled != defaults.Batch.Enabled {
+		batch["enabled"] = effective.Batch.Enabled
+	}
+	if effective.Batch.MaxRequests != defaults.Batch.MaxRequests {
+		batch["maxRequests"] = effective.Batch.MaxRequests
+	}
+	if effective.Batch.Timeout != defaults.Batch.Timeout {
+		batch["timeout"] = effective.Batch.Timeout
+	}
+	if effective.Batch.MaxBodySize != defaults.Batch.MaxBodySize {
+		batch["maxBodySize"] = effective.Batch.MaxBodySize
+	}
+	if len(batch) > 0 {
+		out["batch"] = batch
+	}
 	return out
 }
 

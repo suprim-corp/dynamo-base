@@ -71,13 +71,15 @@ func applySettingField(s *Settings, group, key string, value any, path string, v
 		return applyLogSetting(s, key, value, path, verr)
 	case "auth":
 		return applyAuthSetting(s, key, value, path, verr)
+	case "batch":
+		return applyBatchSetting(s, key, value, path, verr)
 	}
 	return false
 }
 
 func isMutableSettingsGroup(key string) bool {
 	switch key {
-	case "meta", "cors", "limits", "logs", "auth":
+	case "meta", "cors", "limits", "logs", "auth", "batch":
 		return true
 	}
 	return false

@@ -111,218 +111,45 @@ func (d *Dynamo) recordItem(collectionID string, rec map[string]any) (map[string
 // CreateRecord stores a new record and its index entries atomically. It fails
 // with ErrConflict if the id already exists.
 func (d *Dynamo) CreateRecord(ctx context.Context, collectionID string, rec map[string]any, index RecordIndex) error {
-	entry, err := d.recordItem(collectionID, rec)
-	if err != nil {
-		return err
-	}
-	entries, err := d.buildIndexEntries(collectionID, index.Generation, rec, index.Fields)
-	if err != nil {
-		return err
-	}
-
-	guard, hasGuard := d.indexStateGuard(collectionID, index)
-	items := make([]types.TransactWriteItem, 0, 2+len(entries))
-	if hasGuard {
-		items = append(items, guard)
-	}
-	items = append(items, types.TransactWriteItem{
-		Put: &types.Put{
-			TableName:           aws.String(d.table),
-			Item:                entry,
-			ConditionExpression: aws.String("attribute_not_exists(pk)"),
-		},
-	})
-	for _, e := range entries {
-		items = append(items, types.TransactWriteItem{
-			Put: &types.Put{TableName: aws.String(d.table), Item: e.item},
-		})
-	}
-	if len(items) > maxTransactItems {
-		return fmt.Errorf("record %s needs %d write actions, limit is %d", rec["id"], len(items), maxTransactItems)
-	}
-
-	_, err = d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if err != nil {
-		if hasGuard && isConditionalFailure(err, 0) {
-			return ErrIndexStateChanged
-		}
-		putIdx := 0
-		if hasGuard {
-			putIdx = 1
-		}
-		if isConditionalFailure(err, putIdx) {
-			return ErrConflict
-		}
-		return err
-	}
-	return nil
+	return d.commitOne(ctx, RecordWrite{Op: RecordCreate, CollectionID: collectionID, New: rec, Index: index})
 }
 
 // PutRecord overwrites an existing record and reconciles its index entries
 // (deleting entries for old values and adding entries for new ones) in a
 // single transaction. oldRec is the record read before the update.
 func (d *Dynamo) PutRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex) error {
-	return d.putRecord(ctx, collectionID, oldRec, rec, index, "")
+	return d.PutRecordIfRev(ctx, collectionID, oldRec, rec, index, "")
 }
 
 // PutRecordIfRev overwrites a record only when its stored rev still matches
 // expectedRev, preventing stale snapshots from resurrecting replaced values.
 func (d *Dynamo) PutRecordIfRev(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex, expectedRev string) error {
-	if expectedRev == "" {
-		return d.putRecord(ctx, collectionID, oldRec, rec, index, "")
-	}
-	return d.putRecord(ctx, collectionID, oldRec, rec, index, expectedRev)
-}
-
-func (d *Dynamo) putRecord(ctx context.Context, collectionID string, oldRec, rec map[string]any, index RecordIndex, expectedRev string) error {
-	entry, err := d.recordItem(collectionID, rec)
-	if err != nil {
-		return err
-	}
-	newEntries, err := d.buildIndexEntries(collectionID, index.Generation, rec, index.Fields)
-	if err != nil {
-		return err
-	}
-	var oldEntries []indexEntry
-	if oldRec != nil {
-		oldEntries, err = d.buildIndexEntries(collectionID, index.Generation, oldRec, index.Fields)
-		if err != nil {
-			return err
-		}
-	}
-	oldByKey := indexEntriesByKey(oldEntries)
-	newByKey := indexEntriesByKey(newEntries)
-
-	guard, hasGuard := d.indexStateGuard(collectionID, index)
-	items := make([]types.TransactWriteItem, 0, 2+len(oldEntries)+len(newEntries))
-	if hasGuard {
-		items = append(items, guard)
-	}
-	put := &types.Put{
-		TableName:           aws.String(d.table),
-		Item:                entry,
-		ConditionExpression: aws.String("attribute_exists(pk)"),
-	}
-	if expectedRev != "" {
-		put.ConditionExpression = aws.String("attribute_exists(pk) AND #rev = :rev")
-		put.ExpressionAttributeNames = map[string]string{"#rev": "rev"}
-		put.ExpressionAttributeValues = map[string]types.AttributeValue{":rev": sAttr(expectedRev)}
-	}
-	items = append(items, types.TransactWriteItem{Put: put})
-	for key, e := range oldByKey {
-		if _, keep := newByKey[key]; keep {
-			continue
-		}
-		items = append(items, types.TransactWriteItem{
-			Delete: &types.Delete{
-				TableName: aws.String(d.table),
-				Key: map[string]types.AttributeValue{
-					"pk": sAttr(e.pk),
-					"sk": sAttr(e.sk),
-				},
-			},
-		})
-	}
-	for key, e := range newByKey {
-		if _, exists := oldByKey[key]; exists {
-			continue
-		}
-		items = append(items, types.TransactWriteItem{
-			Put: &types.Put{TableName: aws.String(d.table), Item: e.item},
-		})
-	}
-	if len(items) > maxTransactItems {
-		return fmt.Errorf("record %s update needs %d write actions, limit is %d", rec["id"], len(items), maxTransactItems)
-	}
-
-	_, err = d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if err != nil {
-		if hasGuard && isConditionalFailure(err, 0) {
-			return ErrIndexStateChanged
-		}
-		putIdx := 0
-		if hasGuard {
-			putIdx = 1
-		}
-		if isConditionalFailure(err, putIdx) {
-			if expectedRev != "" {
-				return ErrRecordModified
-			}
-			return ErrNotFound
-		}
-		return err
-	}
-	return nil
+	return d.commitOne(ctx, RecordWrite{
+		Op:           RecordPut,
+		CollectionID: collectionID,
+		Old:          oldRec,
+		New:          rec,
+		Index:        index,
+		ExpectedRev:  expectedRev,
+	})
 }
 
 // DeleteRecord removes a record and its index entries atomically.
 func (d *Dynamo) DeleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex) error {
-	return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, "")
+	return d.DeleteRecordIfRev(ctx, collectionID, recordID, oldRec, index, "")
 }
 
 // DeleteRecordIfRev removes a record only when its stored rev still matches
 // expectedRev.
 func (d *Dynamo) DeleteRecordIfRev(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex, expectedRev string) error {
-	if expectedRev == "" {
-		return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, "")
-	}
-	return d.deleteRecord(ctx, collectionID, recordID, oldRec, index, expectedRev)
-}
-
-func (d *Dynamo) deleteRecord(ctx context.Context, collectionID, recordID string, oldRec map[string]any, index RecordIndex, expectedRev string) error {
-	items := make([]types.TransactWriteItem, 0, 2)
-	hasGuard := false
-	if guard, ok := d.indexStateGuard(collectionID, index); ok {
-		items = append(items, guard)
-		hasGuard = true
-	}
-	del := &types.Delete{
-		TableName: aws.String(d.table),
-		Key: map[string]types.AttributeValue{
-			"pk": sAttr(recordPK(collectionID, recordID)),
-			"sk": sAttr(recordSK),
-		},
-	}
-	if expectedRev != "" {
-		del.ConditionExpression = aws.String("attribute_exists(pk) AND #rev = :rev")
-		del.ExpressionAttributeNames = map[string]string{"#rev": "rev"}
-		del.ExpressionAttributeValues = map[string]types.AttributeValue{":rev": sAttr(expectedRev)}
-	}
-	items = append(items, types.TransactWriteItem{Delete: del})
-	if oldRec != nil {
-		entries, err := d.buildIndexEntries(collectionID, index.Generation, oldRec, index.Fields)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			items = append(items, types.TransactWriteItem{
-				Delete: &types.Delete{
-					TableName: aws.String(d.table),
-					Key: map[string]types.AttributeValue{
-						"pk": sAttr(e.pk),
-						"sk": sAttr(e.sk),
-					},
-				},
-			})
-		}
-	}
-	if len(items) > maxTransactItems {
-		return fmt.Errorf("record %s delete needs %d write actions, limit is %d", recordID, len(items), maxTransactItems)
-	}
-	_, err := d.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-	if err != nil {
-		if hasGuard && isConditionalFailure(err, 0) {
-			return ErrIndexStateChanged
-		}
-		delIdx := 0
-		if hasGuard {
-			delIdx = 1
-		}
-		if expectedRev != "" && isConditionalFailure(err, delIdx) {
-			return ErrRecordModified
-		}
-	}
-	return err
+	return d.commitOne(ctx, RecordWrite{
+		Op:           RecordDelete,
+		CollectionID: collectionID,
+		RecordID:     recordID,
+		Old:          oldRec,
+		Index:        index,
+		ExpectedRev:  expectedRev,
+	})
 }
 
 func isConditionalFailure(err error, index int) bool {

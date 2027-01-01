@@ -139,7 +139,7 @@ func (a *App) updateRecord(ctx context.Context, col map[string]any, id string, b
 			if strVal(existing, "tokenKey") != strVal(rec, "tokenKey") {
 				a.revokeEphemeralAuthTokens(ctx, col, id)
 			}
-			a.realtime.syncAuthRecord(col, "update", rec)
+			a.syncAuthRecord(col, "update", rec)
 		}
 		return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 	}

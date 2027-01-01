@@ -16,6 +16,16 @@ const (
 	defaultMaxUploadBytes   = 64 << 20
 	maxBodyBytesLimit       = 1 << 30
 	maxUploadBytesLimit     = 5 << 30
+	defaultBatchMaxRequests = 50
+	// maxBatchRequests fits the DynamoDB limit of 100 write actions per
+	// transaction: each touched collection adds one index-state guard and
+	// every request needs at least one more action, so 99 plain requests on
+	// one collection is the largest batch that can always fit.
+	maxBatchRequests    = 99
+	defaultBatchTimeout = 3
+	maxBatchTimeout     = 600
+	// DefaultBatchMaxBodySize is PocketBase's default batch body limit.
+	DefaultBatchMaxBodySize = 128 << 20
 )
 
 // Settings is the non-secret runtime configuration returned and patched by
@@ -26,7 +36,16 @@ type Settings struct {
 	Limits   SettingsLimits   `json:"limits"`
 	Logs     SettingsLogs     `json:"logs"`
 	Auth     SettingsAuth     `json:"auth"`
+	Batch    SettingsBatch    `json:"batch"`
 	Services SettingsServices `json:"services"`
+}
+
+// SettingsBatch configures the /api/batch endpoint.
+type SettingsBatch struct {
+	Enabled     bool  `json:"enabled"`
+	MaxRequests int   `json:"maxRequests"`
+	Timeout     int64 `json:"timeout"`
+	MaxBodySize int64 `json:"maxBodySize"`
 }
 
 type SettingsMeta struct {
@@ -79,6 +98,11 @@ func defaultSettings() Settings {
 			RateLimitPerMinute:   defaultAuthRequestsPerMinute,
 			MaxChallengeAttempts: defaultMaxChallengeAttempts,
 		},
+		Batch: SettingsBatch{
+			MaxRequests: defaultBatchMaxRequests,
+			Timeout:     defaultBatchTimeout,
+			MaxBodySize: DefaultBatchMaxBodySize,
+		},
 	}
 }
 
@@ -94,7 +118,7 @@ func cloneSettings(s Settings) Settings {
 
 func settingsRuntimeEqual(a, b Settings) bool {
 	if a.Meta != b.Meta || a.CORS.AllowCredentials != b.CORS.AllowCredentials ||
-		a.Limits != b.Limits || a.Logs != b.Logs || a.Auth != b.Auth {
+		a.Limits != b.Limits || a.Logs != b.Logs || a.Auth != b.Auth || a.Batch != b.Batch {
 		return false
 	}
 	return stringSlicesEqual(a.CORS.AllowedOrigins, b.CORS.AllowedOrigins)

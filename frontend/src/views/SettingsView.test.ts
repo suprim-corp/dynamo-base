@@ -21,6 +21,7 @@ const SETTINGS = {
     rateLimitPerMinute: 10,
     maxChallengeAttempts: 5,
   },
+  batch: { enabled: false, maxRequests: 50, timeout: 3, maxBodySize: 134217728 },
   services: {
     mailConfigured: true,
     fileStorageConfigured: false,

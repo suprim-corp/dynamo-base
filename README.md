@@ -306,6 +306,7 @@ The HTTP server applies a small middleware chain to every request:
 | DELETE           | `/api/collections/{idOrName}/truncate`             | superuser only                                                |
 | GET/POST         | `/api/collections/{collection}/records`            | rules + `filter`/`sort`/`page`/`perPage`/`skipTotal`/`fields`/`cursor` |
 | GET/PATCH/DELETE | `/api/collections/{collection}/records/{id}`       | rules apply; supports `fields` on view/create/update          |
+| POST             | `/api/batch`                                       | `pb.createBatch()`; all requests in one DynamoDB transaction (see [Batch requests](#batch-requests)) |
 | GET              | `/api/collections/{collection}/auth-methods`       | enabled password/OAuth2/OTP/MFA/TOTP methods and provider info |
 | POST             | `/api/collections/{collection}/auth-with-password` | returns `{token, record}` or `401 {mfaId}`                     |
 | POST             | `/api/collections/{collection}/auth-with-oauth2`   | exchange `{provider, code, codeVerifier, redirectURL}` server-side |
@@ -339,6 +340,42 @@ Base and auth collections are supported; view collections are rejected.
 Unsupported `fexpr` features return a clear 400 error: functions such as
 `geoDistance`/`strftime`, back-relation paths and relation join paths deeper
 than one hop.
+
+## Batch requests
+
+`POST /api/batch` accepts the PocketBase SDK batch format (`pb.createBatch()`):
+JSON `{"requests": [...]}`, or multipart with the requests in `@jsonPayload`
+and files under `requests.N.field`. Each request is a record create (`POST`),
+update (`PATCH`), upsert (`PUT .../records`) or delete (`DELETE`).
+
+- **Atomic.** Every record write of the batch, including index entries and
+  cascade deletes, is stored in one DynamoDB `TransactWriteItems` call. If any
+  request fails, nothing is stored and the response is `400` with
+  `data.requests.N.response` holding the failing request's error, like
+  PocketBase.
+- **Per-request rules.** API rules, validation, relations and unique emails are
+  checked for each request with the caller's auth, and each request sees the
+  writes of the requests before it (a later request can update a record
+  created earlier in the batch).
+- **Concurrency.** Records written by the batch are committed with the revision
+  they were read with. If another client changes one of them first, the batch
+  is replayed up to 3 times, then returns `409`.
+- **Limits.** DynamoDB allows 100 write actions and 4 MB per transaction. Each
+  collection the batch writes to costs 1 index-state check; each record costs
+  1 action plus 1 per index entry it adds or removes (3 per indexed field when
+  created), and cascade deletes count too. A batch over the limit is rejected
+  with `400` and code `batch_too_large` before anything is written; it is never
+  split. `batch.maxRequests` is capped at 99, the most plain records of one
+  collection that fit in one transaction.
+- **Files.** Uploads go to S3 before the commit and are deleted if the batch
+  fails. Deletions of replaced or removed files, auth-token cleanup and
+  realtime session updates run only after the commit. If the commit outcome
+  is unknown (network error during the call), uploads are kept so a stored
+  record never points at a missing file.
+- **Settings.** `batch.enabled` is `false` by default, like PocketBase; while
+  disabled the endpoint returns `403`. `batch.maxRequests` (default 50),
+  `batch.timeout` in seconds (default 3) and `batch.maxBodySize` in bytes
+  (default 128 MB) are editable in `PATCH /api/settings` and the admin UI.
 
 ## Admin UI
 
@@ -700,7 +737,8 @@ Auth collections can enable OAuth2 providers with the `oauth2` option:
 - `GET /api/settings` returns effective non-secret runtime settings: `meta`
   (`appName`, `appURL`), `cors` (`allowedOrigins`, `allowCredentials`), `limits`
   (`maxBodyBytes`, `maxUploadBodyBytes`), `logs` (`enabled`, `retentionDays`),
-  `auth` (TTL, cooldown, rate limit and challenge attempts) and read-only
+  `auth` (TTL, cooldown, rate limit and challenge attempts), `batch`
+  (`enabled`, `maxRequests`, `timeout`, `maxBodySize`) and read-only
   `services` flags for mailer, file storage, OTP and TOTP configuration.
 - `PATCH /api/settings` is superuser-only and accepts partial nested objects.
   Unknown fields, read-only `services` and secret-like fields such as
@@ -823,7 +861,6 @@ These are deliberate for the first version and are the places to optimize next:
   asynchronous); log queries cap DynamoDB work per request and page via cursor.
   Backups expose metadata only; restore and export remain AWS-side operations.
 - **Not implemented yet:** back-relations, multi-hop join filters,
-  batch transactions (DynamoDB limits them to 100 items),
   JS/Go hooks, cron, view collections, and a Lambda adapter. The embedded admin
   UI is a custom Vue app under `/_/`, not PocketBase's prebuilt admin bundle.
 - **OAuth2 limitations:** `userInfoURL` is required (id_token-only OIDC/JWKS
@@ -968,7 +1005,8 @@ realtime subscriptions, relation validation, expand, join filters, set
 modifiers and cascade deletes, plus multipart file uploads, `pb.files.getURL`,
 protected file tokens, file replacement/append/subtract and deletion cleanup,
 account email flows, OTP sign-in, MFA with OTP and TOTP enrollment/MFA,
-and the official SDK realtime OAuth2 redirect/code exchange flow.
+`pb.createBatch()` commits and rollbacks, and the official SDK realtime OAuth2
+redirect/code exchange flow.
 Middleware tests cover CORS allowlist and preflight, security headers, body
 limits, auth-header requests and SSE CORS.
 `TestPocketBaseSDK` needs the SDK
