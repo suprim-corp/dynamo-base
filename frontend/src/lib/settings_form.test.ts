@@ -57,10 +57,10 @@ describe('settings form', () => {
     assert.deepEqual(buildSettingsPatch(original, form), {
       batch: { enabled: true, maxRequests: 20 },
     })
-    form.batchMaxRequests = '101'
+    form.batchMaxRequests = '100'
     form.batchTimeout = '0'
     const errors = validateSettingsForm(form)
-    assert.match(errors.batchMaxRequests ?? '', /between 1 and 100/)
+    assert.match(errors.batchMaxRequests ?? '', /between 1 and 99/)
     assert.match(errors.batchTimeout ?? '', /between 1 and 600/)
   })
 

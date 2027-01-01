@@ -360,11 +360,13 @@ update (`PATCH`), upsert (`PUT .../records`) or delete (`DELETE`).
 - **Concurrency.** Records written by the batch are committed with the revision
   they were read with. If another client changes one of them first, the batch
   is replayed up to 3 times, then returns `409`.
-- **Limits.** DynamoDB allows 100 write actions and 4 MB per transaction. A
-  record costs 1 action plus 1 per index entry it adds or removes (3 per
-  indexed field when created), and cascade deletes count too. A batch over the
-  limit is rejected with `400` and code `batch_too_large` before anything is
-  written; it is never split. `batch.maxRequests` is capped at 100.
+- **Limits.** DynamoDB allows 100 write actions and 4 MB per transaction. Each
+  collection the batch writes to costs 1 index-state check; each record costs
+  1 action plus 1 per index entry it adds or removes (3 per indexed field when
+  created), and cascade deletes count too. A batch over the limit is rejected
+  with `400` and code `batch_too_large` before anything is written; it is never
+  split. `batch.maxRequests` is capped at 99, the most plain records of one
+  collection that fit in one transaction.
 - **Files.** Uploads go to S3 before the commit and are deleted if the batch
   fails. Deletions of replaced or removed files, auth-token cleanup and
   realtime session updates run only after the commit. If the commit outcome

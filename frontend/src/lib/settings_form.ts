@@ -40,7 +40,7 @@ const NUMERIC_RULES: NumericRule[] = [
   { key: 'cooldownSeconds', label: 'Request cooldown', min: 1, max: 7 * 24 * 60 * 60 },
   { key: 'rateLimitPerMinute', label: 'Rate limit', min: 1, max: 100000 },
   { key: 'maxChallengeAttempts', label: 'Challenge attempts', min: 1, max: 100 },
-  { key: 'batchMaxRequests', label: 'Max batch requests', min: 1, max: 100 },
+  { key: 'batchMaxRequests', label: 'Max batch requests', min: 1, max: 99 },
   { key: 'batchTimeout', label: 'Batch timeout', min: 1, max: 600 },
   { key: 'batchMaxBodySize', label: 'Batch body limit', min: 1, max: MAX_UPLOAD_BYTES },
 ]

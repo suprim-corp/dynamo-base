@@ -152,10 +152,34 @@ func TestBatchEvaluatesRulesPerRequest(t *testing.T) {
 	}
 }
 
+func TestBatchAcceptsMaxRequestsOfPlainCreates(t *testing.T) {
+	e := newEnv(t)
+	token := e.loginSuperuser()
+	e.enableBatch(token, map[string]any{"maxRequests": 99})
+	e.createBatchCollection(token, "posts", batchPostFields, nil)
+
+	reqs := make([]map[string]any, 99)
+	for i := range reqs {
+		reqs[i] = map[string]any{"method": "POST", "url": recordsURL("posts"), "body": map[string]any{"title": "x"}}
+	}
+	status, out := e.doBatch(token, reqs)
+	if status != http.StatusOK {
+		t.Fatalf("99 plain creates = %d %v, want 200", status, out)
+	}
+	if n := e.countRecords("posts"); n != 99 {
+		t.Fatalf("records = %d, want 99", n)
+	}
+}
+
 func TestBatchLimits(t *testing.T) {
 	e := newEnv(t)
 	token := e.loginSuperuser()
 	e.enableBatch(token, map[string]any{"maxRequests": 60})
+	if status, out := e.do("PATCH", "/api/settings", token, map[string]any{
+		"batch": map[string]any{"maxRequests": 100},
+	}); status != http.StatusBadRequest {
+		t.Fatalf("maxRequests 100 = %d %v, want 400", status, out)
+	}
 	indexed := []any{
 		map[string]any{"name": "title", "type": "text", "required": true, "indexed": true},
 		map[string]any{"name": "views", "type": "number", "indexed": true},

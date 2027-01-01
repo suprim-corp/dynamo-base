@@ -17,9 +17,11 @@ const (
 	maxBodyBytesLimit       = 1 << 30
 	maxUploadBytesLimit     = 5 << 30
 	defaultBatchMaxRequests = 50
-	// maxBatchRequests matches the DynamoDB limit of 100 write actions per
-	// transaction: every request needs at least one action.
-	maxBatchRequests    = 100
+	// maxBatchRequests fits the DynamoDB limit of 100 write actions per
+	// transaction: each touched collection adds one index-state guard and
+	// every request needs at least one more action, so 99 plain requests on
+	// one collection is the largest batch that can always fit.
+	maxBatchRequests    = 99
 	defaultBatchTimeout = 3
 	maxBatchTimeout     = 600
 	// DefaultBatchMaxBodySize is PocketBase's default batch body limit.
