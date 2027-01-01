@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
 import AppShell from '../components/AppShell.vue'
+import AuthMethodsEditor from '../components/auth/AuthMethodsEditor.vue'
+import OAuth2ProvidersEditor from '../components/auth/OAuth2ProvidersEditor.vue'
+import CollectionDetailsSection from '../components/CollectionDetailsSection.vue'
 import CollectionFieldsEditor from '../components/CollectionFieldsEditor.vue'
 import CollectionRulesEditor from '../components/CollectionRulesEditor.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -31,6 +34,7 @@ const {
   fieldsError,
   fieldErrorsMap,
   ruleErrors,
+  authErrors,
   isDirty,
   loadNew,
   loadExisting,
@@ -162,43 +166,14 @@ onBeforeUnmount(() => {
       </div>
 
       <form v-else novalidate @submit.prevent="submit">
-        <section class="form-section">
-          <h2 class="section-heading">Collection details</h2>
-          <p class="section-hint">Choose a unique name and the collection type.</p>
-          <div class="basic-grid">
-            <div class="field">
-              <label for="collection-name">Name</label>
-              <input
-                id="collection-name"
-                v-model="form.name"
-                name="name"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                :disabled="isSystem"
-                :aria-invalid="Boolean(nameError)"
-                @input="nameError = ''"
-              />
-              <p v-if="isSystem" class="option-hint">System collections cannot be renamed.</p>
-              <p v-if="nameError" class="field-error" role="alert">{{ nameError }}</p>
-            </div>
-            <div class="field">
-              <label for="collection-type">Type</label>
-              <select
-                id="collection-type"
-                v-model="form.type"
-                name="type"
-                :disabled="exists"
-                :aria-invalid="Boolean(typeError)"
-              >
-                <option value="base">Base</option>
-                <option value="auth">Auth</option>
-              </select>
-              <p v-if="exists" class="option-hint">Type cannot be changed after creation.</p>
-              <p v-if="typeError" class="field-error" role="alert">{{ typeError }}</p>
-            </div>
-          </div>
-        </section>
+        <CollectionDetailsSection
+          :form="form"
+          :exists="exists"
+          :is-system="isSystem"
+          :name-error="nameError"
+          :type-error="typeError"
+          @clear-name="nameError = ''"
+        />
 
         <section class="form-section">
           <h2 class="section-heading">Fields</h2>
@@ -219,6 +194,15 @@ onBeforeUnmount(() => {
             Locked rules restrict access to superusers; unlocked rules are filter expressions.
           </p>
           <CollectionRulesEditor v-model="form.rules" :errors="ruleErrors" />
+        </section>
+
+        <section v-if="form.type === 'auth'" class="form-section" aria-labelledby="auth-heading">
+          <h2 id="auth-heading" class="section-heading">Authentication</h2>
+          <p class="section-hint">
+            Choose how users sign in to this collection. Secrets stay in environment variables.
+          </p>
+          <AuthMethodsEditor v-model="form.auth" :errors="authErrors" />
+          <OAuth2ProvidersEditor v-model="form.auth" :errors="authErrors" />
         </section>
 
         <div class="form-actions">

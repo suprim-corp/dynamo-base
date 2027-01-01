@@ -394,8 +394,27 @@ The current build ships:
   preserving dirty edits behind an explicit reload notice. New records
   redirect to their generated record URL.
 
-Operational screens (auth settings, settings, logs, backups and the realtime
-monitor) are the follow-up slice of issue #9.
+- the operations screens, all backed by the real APIs and restricted to
+  superusers:
+  - **Settings** (`/_/settings`): grouped form for application name/URL, CORS
+    origins, request limits, log retention and auth throttling. Only changed
+    fields are sent as a `PATCH`, client validation mirrors the server ranges,
+    server field errors map back to inputs, and integration status (mail,
+    file storage, OTP, TOTP) is read-only. Secrets are never rendered or
+    accepted; they stay in environment variables.
+  - **Logs** (`/_/logs`): level and time-range filters, cursor pagination and a
+    detail panel. Entries are rendered as plain text. Because the server caps
+    the DynamoDB work per request, a page can be empty while older entries
+    remain; the UI follows the cursor through empty pages (bounded) before
+    showing an empty state.
+  - **Backups** (`/_/backups`): DynamoDB point-in-time-recovery state, the
+    restorable window, on-demand backup metadata and the AWS-side restore
+    guidance. Restore is intentionally not offered in the UI.
+  - **Realtime monitor** (`/_/realtime`): subscribe to collection or record
+    topics and watch events live, with pause, clear and disconnect.
+  - **Authentication options** in the collection editor for auth collections:
+    password identity fields, OTP, MFA and OAuth2 providers. Provider client
+    secrets are referenced by environment variable name only.
 
 Serving behavior:
 
@@ -798,10 +817,7 @@ These are deliberate for the first version and are the places to optimize next:
 - **Not implemented yet:** back-relations, multi-hop join filters,
   batch transactions (DynamoDB limits them to 100 items),
   JS/Go hooks, cron, view collections, and a Lambda adapter. The embedded admin
-  UI is a custom Vue app under `/_/`, not PocketBase's prebuilt admin bundle;
-  this slice covers sign-in/session and the overview dashboard, while
-  collection/record builders and operational screens are still in progress
-  under issue #9.
+  UI is a custom Vue app under `/_/`, not PocketBase's prebuilt admin bundle.
 - **OAuth2 limitations:** `userInfoURL` is required (id_token-only OIDC/JWKS
   validation is not implemented), avatar URLs mapped to file fields are not
   downloaded, and provider client secrets must resolve from environment
