@@ -39,7 +39,7 @@ async function signOut(): Promise<void> {
     <header class="shell-header">
       <div class="shell-header-inner">
         <div class="shell-left">
-          <RouterLink class="brand" to="/" :aria-label="`${brand} admin overview`">
+          <RouterLink class="brand" to="/">
             <span class="brand-mark" aria-hidden="true">DB</span>
             <span class="brand-name">{{ brand }}</span>
             <span class="brand-badge">Admin</span>
