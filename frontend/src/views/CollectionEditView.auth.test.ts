@@ -105,6 +105,82 @@ describe('CollectionEditView authentication options', () => {
     assert.equal('clientSecret' in oauth2.providers[0], false)
   })
 
+  it('hides OAuth2 for the superusers collection and omits it from the payload', async () => {
+    const patched: Record<string, unknown>[] = []
+    const superusers = {
+      id: 'pbc_superusers',
+      name: '_superusers',
+      type: 'auth',
+      system: true,
+      fields: [],
+      oauth2: { enabled: false, providers: [] },
+    }
+    editorApi((path, method, init) => {
+      if (path === '/api/collections' && method === 'GET') {
+        return listResponse([superusers])
+      }
+      if (path === '/api/collections/pbc_superusers' && method === 'GET') {
+        return jsonResponse(200, superusers)
+      }
+      if (path === '/api/collections/pbc_superusers' && method === 'PATCH') {
+        patched.push(requestJSON(init))
+        return jsonResponse(200, superusers)
+      }
+      return undefined
+    })
+    const { wrapper } = await mountEditorAt('/collections/pbc_superusers')
+    const text = wrapper.text()
+    assert.match(text, /OAuth2 is not supported for the superusers collection\./)
+    const providerName = wrapper.find('#prov-name-0')
+    assert.equal(providerName.exists(), false)
+    await setCheckbox(wrapper, 'Allow sign-in with an emailed code', true)
+    const form = wrapper.get('form')
+    await form.trigger('submit')
+    await flushPromises()
+    assert.equal(patched.length, 1)
+    assert.equal('oauth2' in patched[0], false)
+  })
+
+  it('opens and saves a preset provider without blank URL errors or empty scopes', async () => {
+    const patched: Record<string, unknown>[] = []
+    const members = {
+      id: 'col_members',
+      name: 'members',
+      type: 'auth',
+      fields: [],
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'abc', clientSecretEnv: 'GH_SECRET' }],
+      },
+    }
+    editorApi((path, method, init) => {
+      if (path === '/api/collections' && method === 'GET') {
+        return listResponse([members])
+      }
+      if (path === '/api/collections/col_members' && method === 'GET') {
+        return jsonResponse(200, members)
+      }
+      if (path === '/api/collections/col_members' && method === 'PATCH') {
+        patched.push(requestJSON(init))
+        return jsonResponse(200, members)
+      }
+      return undefined
+    })
+    const { wrapper } = await mountEditorAt('/collections/col_members')
+    const authInput = wrapper.get('#prov-auth-0')
+    const authField = authInput.element as HTMLInputElement
+    assert.equal(authField.placeholder, 'https://github.com/login/oauth/authorize')
+    assert.equal(authField.value, '')
+    const form = wrapper.get('form')
+    await form.trigger('submit')
+    await flushPromises()
+    assert.equal(patched.length, 1)
+    const oauth2 = patched[0].oauth2 as OAuth2Payload
+    assert.equal('scopes' in oauth2.providers[0], false)
+    const finalText = wrapper.text()
+    assert.equal(finalText.includes('Enter an absolute http(s) URL.'), false)
+  })
+
   it('blocks saving MFA with fewer than two methods and explains why', async () => {
     let posts = 0
     editorApi((path, method) => {

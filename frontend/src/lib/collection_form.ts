@@ -1,6 +1,7 @@
 import {
   authOptionsFromCollection,
   emptyAuthOptions,
+  supportsOAuth2,
   type AuthOptionsState,
 } from './auth_options'
 import { authOptionsPayload, validateAuthOptions } from './auth_options_payload'
@@ -124,7 +125,7 @@ function authPayload(form: CollectionFormState): Record<string, unknown> {
   if (form.type !== 'auth') {
     return {}
   }
-  return authOptionsPayload(form.auth)
+  return authOptionsPayload(form.auth, supportsOAuth2(form.name))
 }
 
 export function buildCreatePayload(form: CollectionFormState): Record<string, unknown> {
@@ -171,7 +172,8 @@ export function validateCollectionForm(
     typeError: '',
     fieldErrors: {},
     ruleErrors: validateRules(form.rules),
-    authErrors: form.type === 'auth' ? validateAuthOptions(form.auth) : {},
+    authErrors:
+      form.type === 'auth' ? validateAuthOptions(form.auth, supportsOAuth2(form.name)) : {},
   }
   const name = form.name.trim()
   const existingSuperusers =

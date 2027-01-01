@@ -5,6 +5,7 @@ import {
   emptyAuthOptions,
   emptyProvider,
   splitWords,
+  supportsOAuth2,
 } from './auth_options'
 import { authOptionsPayload, validateAuthOptions } from './auth_options_payload'
 
@@ -84,6 +85,70 @@ describe('auth options', () => {
     assert.ok(errors['oauth2.providers.0.authURL'])
     assert.ok(errors['oauth2.providers.1.clientSecretEnv'])
     assert.match(errors['oauth2.providers.2.name'] ?? '', /already registered/)
+  })
+
+  it('accepts a preset provider that relies on server default URLs', () => {
+    const state = authOptionsFromCollection({
+      oauth2: {
+        enabled: true,
+        providers: [{ name: 'github', clientId: 'abc', clientSecretEnv: 'GH_SECRET' }],
+      },
+    })
+    assert.deepEqual(validateAuthOptions(state), {})
+    const payload = authOptionsPayload(state)
+    const provider = (payload.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
+    assert.equal('scopes' in provider, false)
+  })
+
+  it('still requires URLs for a provider without preset defaults', () => {
+    const state = emptyAuthOptions()
+    state.oauth2Enabled = true
+    state.providers = [
+      { ...emptyProvider(), name: 'custom', clientId: 'id', clientSecretEnv: 'CUSTOM_SECRET' },
+    ]
+    const errors = validateAuthOptions(state)
+    assert.ok(errors['oauth2.providers.0.authURL'])
+    assert.ok(errors['oauth2.providers.0.tokenURL'])
+    assert.ok(errors['oauth2.providers.0.userInfoURL'])
+  })
+
+  it('sends null scopes only when stored scopes were cleared', () => {
+    const state = authOptionsFromCollection({
+      oauth2: {
+        enabled: true,
+        providers: [
+          {
+            name: 'github',
+            clientId: 'abc',
+            clientSecretEnv: 'GH_SECRET',
+            scopes: ['read:user'],
+          },
+        ],
+      },
+    })
+    state.providers[0].scopes = ''
+    const payload = authOptionsPayload(state)
+    const provider = (payload.oauth2 as { providers: Record<string, unknown>[] }).providers[0]
+    assert.equal(provider.scopes, null)
+  })
+
+  it('does not validate provider credentials while OAuth2 is disabled', () => {
+    const state = emptyAuthOptions()
+    state.oauth2Enabled = false
+    state.providers = [{ ...emptyProvider(), name: 'draft' }]
+    assert.deepEqual(validateAuthOptions(state), {})
+    state.providers = [{ ...emptyProvider(), name: 'bad name' }]
+    assert.ok(validateAuthOptions(state)['oauth2.providers.0.name'])
+  })
+
+  it('omits OAuth2 entirely when the collection does not support it', () => {
+    const state = emptyAuthOptions()
+    state.oauth2Enabled = true
+    const payload = authOptionsPayload(state, false)
+    assert.equal('oauth2' in payload, false)
+    assert.equal(validateAuthOptions(state, false)['oauth2.providers'], undefined)
+    assert.equal(supportsOAuth2('_superusers'), false)
+    assert.equal(supportsOAuth2('users'), true)
   })
 
   it('requires a provider when OAuth2 is enabled', () => {

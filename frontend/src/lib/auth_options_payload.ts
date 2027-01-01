@@ -6,6 +6,7 @@ import {
   type AuthOptionsState,
   type OAuth2ProviderState,
 } from './auth_options'
+import { oauth2Preset } from './oauth2_presets'
 
 export type AuthOptionErrors = Record<string, string>
 
@@ -15,6 +16,7 @@ const MIN_OTP_LENGTH = 4
 const MAX_OTP_LENGTH = 10
 const PROVIDER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const URL_ERROR = 'Enter an absolute http(s) URL.'
 
 function wholeNumber(raw: string): number | null {
   const value = raw.trim()
@@ -35,14 +37,12 @@ function isHTTPURL(raw: string): boolean {
   }
 }
 
-function validateProvider(
-  provider: OAuth2ProviderState,
-  index: number,
+function validateProviderName(
+  name: string,
+  prefix: string,
   errors: AuthOptionErrors,
   seen: string[],
 ): void {
-  const prefix = `oauth2.providers.${index}`
-  const name = provider.name.trim()
   if (name === '') {
     errors[`${prefix}.name`] = 'Enter a provider name.'
   } else if (!PROVIDER_NAME.test(name)) {
@@ -51,6 +51,42 @@ function validateProvider(
     errors[`${prefix}.name`] = 'This provider is already registered.'
   }
   seen.push(name)
+}
+
+function validateProviderURLs(
+  provider: OAuth2ProviderState,
+  prefix: string,
+  errors: AuthOptionErrors,
+): void {
+  const preset = oauth2Preset(provider.name)
+  const urls: Array<[string, string, string]> = [
+    ['authURL', provider.authURL, preset.authURL],
+    ['tokenURL', provider.tokenURL, preset.tokenURL],
+    ['userInfoURL', provider.userInfoURL, preset.userInfoURL],
+  ]
+  for (const [key, value, fallback] of urls) {
+    const trimmed = value.trim()
+    const usesDefault = trimmed === '' && fallback !== ''
+    if (!usesDefault && !isHTTPURL(trimmed)) {
+      errors[`${prefix}.${key}`] = URL_ERROR
+    }
+  }
+}
+
+// Mirrors the server: name and uniqueness are always checked, while credentials and
+// endpoints only matter once OAuth2 is enabled.
+function validateProvider(
+  provider: OAuth2ProviderState,
+  index: number,
+  errors: AuthOptionErrors,
+  seen: string[],
+  enabled: boolean,
+): void {
+  const prefix = `oauth2.providers.${index}`
+  validateProviderName(provider.name.trim(), prefix, errors, seen)
+  if (!enabled) {
+    return
+  }
   if (provider.clientId.trim() === '') {
     errors[`${prefix}.clientId`] = 'Enter the client ID.'
   }
@@ -60,16 +96,7 @@ function validateProvider(
   } else if (!ENV_NAME.test(env)) {
     errors[`${prefix}.clientSecretEnv`] = 'Enter a valid environment variable name.'
   }
-  const urls: Array<[string, string]> = [
-    ['authURL', provider.authURL],
-    ['tokenURL', provider.tokenURL],
-    ['userInfoURL', provider.userInfoURL],
-  ]
-  for (const [key, value] of urls) {
-    if (!isHTTPURL(value.trim())) {
-      errors[`${prefix}.${key}`] = 'Enter an absolute http(s) URL.'
-    }
-  }
+  validateProviderURLs(provider, prefix, errors)
 }
 
 function validateDuration(raw: string, key: string, errors: AuthOptionErrors): void {
@@ -93,7 +120,10 @@ export function enabledMethodCount(state: AuthOptionsState): number {
   return count
 }
 
-export function validateAuthOptions(state: AuthOptionsState): AuthOptionErrors {
+export function validateAuthOptions(
+  state: AuthOptionsState,
+  includeOAuth2 = true,
+): AuthOptionErrors {
   const errors: AuthOptionErrors = {}
   if (state.passwordEnabled && splitWords(state.identityFields).length === 0) {
     errors['passwordAuth.identityFields'] = 'Enter at least one identity field.'
@@ -111,18 +141,46 @@ export function validateAuthOptions(state: AuthOptionsState): AuthOptionErrors {
       errors['mfa.enabled'] = 'MFA requires at least 2 auth methods to be enabled.'
     }
   }
+  if (!includeOAuth2) {
+    return errors
+  }
   if (state.oauth2Enabled && state.providers.length === 0) {
     errors['oauth2.providers'] = 'Add at least one provider to enable OAuth2.'
   }
   const seen: string[] = []
   state.providers.forEach((provider, index) => {
-    validateProvider(provider, index, errors, seen)
+    validateProvider(provider, index, errors, seen, state.oauth2Enabled)
   })
   return errors
 }
 
-export function authOptionsPayload(state: AuthOptionsState): Record<string, unknown> {
-  return {
+// Blank URLs are sent as empty strings and blank scopes are omitted, so the server keeps
+// applying its built-in defaults. Sending an empty scopes array would replace them.
+function providerPayload(provider: OAuth2ProviderState): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    name: provider.name.trim(),
+    displayName: provider.displayName.trim(),
+    clientId: provider.clientId.trim(),
+    clientSecretEnv: provider.clientSecretEnv.trim(),
+    authURL: provider.authURL.trim(),
+    tokenURL: provider.tokenURL.trim(),
+    userInfoURL: provider.userInfoURL.trim(),
+    pkce: provider.pkce,
+  }
+  const scopes = splitWords(provider.scopes)
+  if (scopes.length > 0) {
+    payload.scopes = scopes
+  } else if (provider.hadScopes) {
+    payload.scopes = null
+  }
+  return payload
+}
+
+export function authOptionsPayload(
+  state: AuthOptionsState,
+  includeOAuth2 = true,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
     passwordAuth: {
       enabled: state.passwordEnabled,
       identityFields: splitWords(state.identityFields),
@@ -137,19 +195,12 @@ export function authOptionsPayload(state: AuthOptionsState): Record<string, unkn
       duration: wholeNumber(state.mfaDuration) ?? DEFAULT_MFA_DURATION,
       rule: state.mfaRule.trim(),
     },
-    oauth2: {
-      enabled: state.oauth2Enabled,
-      providers: state.providers.map((provider) => ({
-        name: provider.name.trim(),
-        displayName: provider.displayName.trim(),
-        clientId: provider.clientId.trim(),
-        clientSecretEnv: provider.clientSecretEnv.trim(),
-        authURL: provider.authURL.trim(),
-        tokenURL: provider.tokenURL.trim(),
-        userInfoURL: provider.userInfoURL.trim(),
-        scopes: splitWords(provider.scopes),
-        pkce: provider.pkce,
-      })),
-    },
   }
+  if (includeOAuth2) {
+    payload.oauth2 = {
+      enabled: state.oauth2Enabled,
+      providers: state.providers.map(providerPayload),
+    }
+  }
+  return payload
 }

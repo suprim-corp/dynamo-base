@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { emptyProvider, type AuthOptionsState } from '../../lib/auth_options'
+import { oauth2Preset } from '../../lib/oauth2_presets'
 import type { AuthOptionErrors } from '../../lib/auth_options_payload'
 
 const options = defineModel<AuthOptionsState>({ required: true })
@@ -18,6 +19,11 @@ function removeProvider(index: number): void {
 
 function err(errors: AuthOptionErrors, index: number, key: string): string {
   return errors[`oauth2.providers.${index}.${key}`] ?? ''
+}
+
+function presetScopes(name: string): string {
+  const preset = oauth2Preset(name)
+  return preset.scopes.join(' ')
 }
 </script>
 
@@ -99,6 +105,7 @@ function err(errors: AuthOptionErrors, index: number, key: string): string {
             v-model="provider.authURL"
             type="url"
             spellcheck="false"
+            :placeholder="oauth2Preset(provider.name).authURL"
             :aria-invalid="Boolean(err(errors, index, 'authURL'))"
           />
           <p v-if="err(errors, index, 'authURL')" class="field-error" role="alert">
@@ -112,6 +119,7 @@ function err(errors: AuthOptionErrors, index: number, key: string): string {
             v-model="provider.tokenURL"
             type="url"
             spellcheck="false"
+            :placeholder="oauth2Preset(provider.name).tokenURL"
             :aria-invalid="Boolean(err(errors, index, 'tokenURL'))"
           />
           <p v-if="err(errors, index, 'tokenURL')" class="field-error" role="alert">
@@ -125,6 +133,7 @@ function err(errors: AuthOptionErrors, index: number, key: string): string {
             v-model="provider.userInfoURL"
             type="url"
             spellcheck="false"
+            :placeholder="oauth2Preset(provider.name).userInfoURL"
             :aria-invalid="Boolean(err(errors, index, 'userInfoURL'))"
           />
           <p v-if="err(errors, index, 'userInfoURL')" class="field-error" role="alert">
@@ -139,8 +148,9 @@ function err(errors: AuthOptionErrors, index: number, key: string): string {
             type="text"
             autocomplete="off"
             spellcheck="false"
-            placeholder="openid email profile"
+            :placeholder="presetScopes(provider.name) || 'openid email profile'"
           />
+          <p class="option-hint">Leave blank to use the provider defaults.</p>
         </div>
       </div>
       <label class="option-check">

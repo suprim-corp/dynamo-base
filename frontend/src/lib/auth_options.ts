@@ -7,6 +7,9 @@ export interface OAuth2ProviderState {
   tokenURL: string
   userInfoURL: string
   scopes: string
+  // True when the stored provider carried explicit scopes. Clearing them then sends
+  // null so the server falls back to its defaults instead of an empty override.
+  hadScopes: boolean
   pkce: boolean
 }
 
@@ -21,6 +24,13 @@ export interface AuthOptionsState {
   mfaRule: string
   oauth2Enabled: boolean
   providers: OAuth2ProviderState[]
+}
+
+const SUPERUSERS_COLLECTION = '_superusers'
+
+// The server forces OAuth2 off for the superusers collection.
+export function supportsOAuth2(collectionName: string): boolean {
+  return collectionName.trim() !== SUPERUSERS_COLLECTION
 }
 
 export const DEFAULT_OTP_DURATION = 180
@@ -69,6 +79,7 @@ export function emptyProvider(): OAuth2ProviderState {
     tokenURL: '',
     userInfoURL: '',
     scopes: '',
+    hadScopes: false,
     pkce: true,
   }
 }
@@ -100,6 +111,7 @@ function providerFromRaw(raw: unknown): OAuth2ProviderState {
     tokenURL: asString(provider.tokenURL),
     userInfoURL: asString(provider.userInfoURL),
     scopes: scopes.join(' '),
+    hadScopes: scopes.length > 0,
     pkce: provider.pkce !== false,
   }
 }

@@ -10,6 +10,7 @@ import CollectionRulesEditor from '../components/CollectionRulesEditor.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { useCollectionForm } from '../composables/useCollectionForm'
 import { fetchAppName } from '../lib/app_brand'
+import { supportsOAuth2 } from '../lib/auth_options'
 import { detectDestructiveChanges, type DestructiveChanges } from '../lib/collection_form'
 import { destructiveCopy } from '../lib/destructive_copy'
 
@@ -202,7 +203,14 @@ onBeforeUnmount(() => {
             Choose how users sign in to this collection. Secrets stay in environment variables.
           </p>
           <AuthMethodsEditor v-model="form.auth" :errors="authErrors" />
-          <OAuth2ProvidersEditor v-model="form.auth" :errors="authErrors" />
+          <OAuth2ProvidersEditor
+            v-if="supportsOAuth2(form.name)"
+            v-model="form.auth"
+            :errors="authErrors"
+          />
+          <p v-else class="option-hint">
+            OAuth2 is not supported for the superusers collection.
+          </p>
         </section>
 
         <div class="form-actions">

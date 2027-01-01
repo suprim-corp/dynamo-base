@@ -107,6 +107,20 @@ describe('RealtimeView', () => {
     assert.match(items[0].text(), /rec1/)
   })
 
+  it('does not duplicate events after the stream reconnects', async () => {
+    stubApi([])
+    const wrapper = await mountMonitor()
+    await connect(wrapper, 'posts')
+    const source = FakeEventSource.instances[0]
+    source.emit('PB_CONNECT', { clientId: 'client-1' })
+    await flushPromises()
+    source.emit('PB_CONNECT', { clientId: 'client-2' })
+    await flushPromises()
+    source.emit('posts', { action: 'create', record: { id: 'rec1' } })
+    await flushPromises()
+    assert.equal(wrapper.findAll('.event-item').length, 1)
+  })
+
   it('pauses the feed, clears events and disconnects', async () => {
     stubApi([])
     const wrapper = await mountMonitor()

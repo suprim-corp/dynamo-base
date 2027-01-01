@@ -94,18 +94,21 @@ export function connectMonitor(options: MonitorOptions): MonitorConnection {
 
   status('connecting')
 
+  // Topic listeners are registered once. EventSource reconnects send PB_CONNECT again,
+  // and adding them there would deliver every event once per reconnect.
+  for (const topic of options.topics) {
+    source.addEventListener(topic, (message) => {
+      if (!closed) {
+        deliver(topic, message)
+      }
+    })
+  }
+
   source.addEventListener('PB_CONNECT', (event) => {
     const clientId = parseClientId((event as MessageEvent).data)
     if (clientId === '') {
       status('error', 'The server did not return a client id.')
       return
-    }
-    for (const topic of options.topics) {
-      source.addEventListener(topic, (message) => {
-        if (!closed) {
-          deliver(topic, message)
-        }
-      })
     }
     apiRequest<null>('/realtime', {
       method: 'POST',

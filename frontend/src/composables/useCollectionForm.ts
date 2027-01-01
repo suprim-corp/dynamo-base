@@ -13,6 +13,7 @@ import {
   type OriginalFieldInfo,
   type SaveResult,
 } from '../lib/collection_form'
+import { supportsOAuth2 } from '../lib/auth_options'
 import { authOptionsPayload } from '../lib/auth_options_payload'
 import { rulesPayload } from '../lib/collection_rules'
 import {
@@ -56,7 +57,7 @@ export function useCollectionForm() {
       type: form.type,
       fields: form.fields.map(toFieldPayload),
       rules: rulesPayload(form.rules),
-      auth: form.type === 'auth' ? authOptionsPayload(form.auth) : null,
+      auth: form.type === 'auth' ? authOptionsPayload(form.auth, supportsOAuth2(form.name)) : null,
     })
   }
 
