@@ -79,24 +79,24 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 	match := func(rec map[string]any) (bool, error) {
 		if ruleProg != nil {
 			ruleCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
-			ruleRels, err := relResolver.contextFor(ctx, col, rec, ruleExpr)
+			ruleRels, ruleIDs, err := relResolver.resolveWithIDs(ctx, col, rec, nil, false, ruleExpr)
 			if err != nil {
 				return false, err
 			}
 			ruleCtx.Relations = ruleRels
-			ruleCtx.RelationIDs = cloneRelationValues(relResolver.raw)
+			ruleCtx.RelationIDs = ruleIDs
 			ok, err := ruleProg.Match(ruleCtx)
 			if err != nil || !ok {
 				return false, err
 			}
 		}
 		filterCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
-		filterRels, err := relResolver.filterContextFor(ctx, col, rec, actor, filterExpr)
+		filterRels, filterIDs, err := relResolver.filterContextWithIDs(ctx, col, rec, actor, filterExpr)
 		if err != nil {
 			return false, err
 		}
 		filterCtx.Relations = filterRels
-		filterCtx.RelationIDs = cloneRelationValues(relResolver.raw)
+		filterCtx.RelationIDs = filterIDs
 		return filterProg.Match(filterCtx)
 	}
 	if plan.ordered {

@@ -218,8 +218,9 @@ func (a *App) actorCanViewRecord(ctx context.Context, col, rec map[string]any, a
 		return true, nil
 	}
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap()}
-	if rels, err := resolver.contextFor(ctx, col, rec, *rule); err == nil {
+	if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, actor, true, *rule); err == nil {
 		fctx.Relations = rels
+		fctx.RelationIDs = ids
 	}
 	return filter.Match(*rule, fctx)
 }

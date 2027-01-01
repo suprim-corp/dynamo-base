@@ -13,87 +13,133 @@ type relationResolver struct {
 	cols map[string]map[string]any
 	recs map[string]map[string]map[string]any
 	back map[string][]backRelation
-	raw  map[string]any
 }
 
 func newRelationResolver(app *App) *relationResolver {
-	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}, raw: map[string]any{}}
+	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}}
 }
 
-func cloneRelationValues(values map[string]any) map[string]any {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(values))
-	for key, value := range values {
-		switch v := value.(type) {
-		case []any:
-			out[key] = append([]any(nil), v...)
-		case []string:
-			out[key] = append([]string(nil), v...)
-		default:
-			out[key] = value
-		}
-	}
-	return out
-}
 func (a *App) ruleContext(ctx context.Context, col, rec map[string]any, actor *Actor, body map[string]any, rule string) *filter.Context {
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Body: body}
 	if rule != "" {
 		resolver := newRelationResolver(a)
-		if rels, err := resolver.contextFor(ctx, col, rec, rule); err == nil {
+		if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, nil, false, rule); err == nil {
 			fctx.Relations = rels
-			fctx.RelationIDs = cloneRelationValues(resolver.raw)
+			fctx.RelationIDs = ids
 		}
 	}
 	return fctx
 }
 func (r *relationResolver) contextFor(ctx context.Context, col, rec map[string]any, exprs ...string) (map[string]any, error) {
-	return r.resolve(ctx, col, rec, nil, false, exprs...)
+	rels, _, err := r.resolveWithIDs(ctx, col, rec, nil, false, exprs...)
+	return rels, err
 }
-func (r *relationResolver) filterContextFor(ctx context.Context, col, rec map[string]any, actor *Actor, exprs ...string) (map[string]any, error) {
-	return r.resolve(ctx, col, rec, actor, true, exprs...)
+func (r *relationResolver) filterContextWithIDs(ctx context.Context, col, rec map[string]any, actor *Actor, exprs ...string) (map[string]any, map[string]any, error) {
+	return r.resolveWithIDs(ctx, col, rec, actor, true, exprs...)
 }
 
-func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, exprs ...string) (map[string]any, error) {
-	r.raw = map[string]any{}
+func (r *relationResolver) resolveWithIDs(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, exprs ...string) (map[string]any, map[string]any, error) {
+	raw := map[string]any{}
 	joined := strings.Join(exprs, " ")
-	r.captureDirectRelationIDs(ctx, col, rec, joined)
+	if err := r.captureDirectRelationIDs(ctx, col, rec, actor, visible, raw, joined); err != nil {
+		return nil, nil, err
+	}
 	if !strings.Contains(joined, ".") {
-		return nil, nil
+		return nil, raw, nil
 	}
 	out := map[string]any{}
 	for _, parts := range relationPathIdentifiers(joined) {
-		resolved, err := r.resolvePath(ctx, col, rec, parts, actor, visible)
+		resolved, err := r.resolvePath(ctx, col, rec, parts, actor, visible, raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for key, value := range resolved {
 			mergeRelationValue(out, key, value)
 		}
 	}
 	if len(out) == 0 {
-		return nil, nil
+		return nil, raw, nil
 	}
-	return out, nil
+	return out, raw, nil
 }
 
-func (r *relationResolver) captureDirectRelationIDs(_ context.Context, col, rec map[string]any, expr string) {
+func (r *relationResolver) captureDirectRelationIDs(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, raw map[string]any, expr string) error {
 	for _, ident := range filter.Identifiers(expr) {
 		if strings.HasPrefix(ident, "@") || strings.Contains(ident, ".") {
 			continue
 		}
-		field, ok := fieldByName(col, ident)
-		if !ok || field.Type != "relation" {
+		field, target, back, err := r.descriptor(ctx, col, ident)
+		if err != nil {
+			return err
+		}
+		if field.Name == "" || target == nil || field.Type != "relation" {
 			continue
 		}
-		if raw, exists := rec[ident]; exists {
-			r.raw[ident] = raw
+		if visible && actor != nil && !actor.IsSuper() && field.Hidden {
+			continue
 		}
+		if back {
+			related, _, _, _, err := r.relationRecords(ctx, col, rec, ident, actor, "filter")
+			if err != nil {
+				return err
+			}
+			for _, item := range related {
+				mergeRawRelationValue(raw, ident, strVal(item, "id"))
+			}
+		} else if value, exists := rec[ident]; exists {
+			mergeRawRelationValue(raw, ident, value)
+		}
+	}
+	return nil
+}
+
+func mergeRawRelationValue(dst map[string]any, key string, value any) {
+	if value == nil {
+		return
+	}
+	values := make([]any, 0)
+	switch v := value.(type) {
+	case []any:
+		values = append(values, v...)
+	case []string:
+		for _, item := range v {
+			values = append(values, item)
+		}
+	default:
+		values = append(values, value)
+	}
+	if existing, ok := dst[key]; ok {
+		merged := make([]any, 0)
+		switch v := existing.(type) {
+		case []any:
+			merged = append(merged, v...)
+		case []string:
+			for _, item := range v {
+				merged = append(merged, item)
+			}
+		default:
+			merged = append(merged, existing)
+		}
+		dst[key] = append(merged, values...)
+		return
+	}
+	if len(values) == 1 && !isRelationValueList(value) {
+		dst[key] = values[0]
+		return
+	}
+	dst[key] = values
+}
+
+func isRelationValueList(value any) bool {
+	switch value.(type) {
+	case []any, []string:
+		return true
+	default:
+		return false
 	}
 }
 
-func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]any, parts []string, actor *Actor, visible bool, prefix ...string) (map[string]any, error) {
+func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]any, parts []string, actor *Actor, visible bool, raw map[string]any, prefix ...string) (map[string]any, error) {
 	if len(parts) < 2 {
 		return nil, nil
 	}
@@ -101,14 +147,7 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		return nil, err
 	}
 	name := parts[0]
-	field, target, _, err := r.descriptor(ctx, col, name)
-	if raw, ok := rec[name]; ok {
-		rawName := name
-		if len(prefix) > 0 {
-			rawName = prefix[0] + "." + name
-		}
-		r.raw[rawName] = raw
-	}
+	field, target, back, err := r.descriptor(ctx, col, name)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +160,14 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 			return nil, nil
 		}
 		return nil, err
+	}
+	rawName := strings.Join(append(append([]string(nil), prefix...), name), ".")
+	if back {
+		for _, item := range related {
+			mergeRawRelationValue(raw, rawName, strVal(item, "id"))
+		}
+	} else if rawValue, exists := rec[name]; exists {
+		mergeRawRelationValue(raw, rawName, rawValue)
 	}
 	values := make([]any, 0, len(related))
 	for _, item := range related {
@@ -135,9 +182,9 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		}
 		value := item
 		if len(parts) == 2 {
-			if terminal, ok := fieldByName(target, parts[1]); ok && terminal.Type == "relation" {
-				if raw, exists := item[parts[1]]; exists {
-					r.raw[name+"."+parts[1]] = raw
+			if terminal, ok := fieldByName(target, parts[1]); ok && terminal.Type == "relation" && (actor == nil || actor.IsSuper() || !visible || !terminal.Hidden) {
+				if terminalValue, exists := item[parts[1]]; exists {
+					mergeRawRelationValue(raw, strings.Join(append(append([]string(nil), prefix...), name, parts[1]), "."), terminalValue)
 				}
 			}
 		}
@@ -145,7 +192,7 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 			value = presentRecord(target, item, actor, false)
 		}
 		if len(parts) > 2 {
-			nested, err := r.resolvePath(ctx, target, item, parts[1:], actor, visible, name)
+			nested, err := r.resolvePath(ctx, target, item, parts[1:], actor, visible, raw, append(append([]string(nil), prefix...), name)...)
 			if err != nil {
 				return nil, err
 			}
