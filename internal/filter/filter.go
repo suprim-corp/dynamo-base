@@ -26,6 +26,9 @@ type Context struct {
 	// (or []any of records for multiple relations) for joins like
 	// `author.name = "x"`.
 	Relations map[string]any
+	// RelationIDs preserves raw relation ids for direct comparisons such as
+	// `author.tags = "tagId"` while Relations holds resolved records for joins.
+	RelationIDs map[string]any
 }
 
 // Program is a parsed filter expression that can be evaluated repeatedly.

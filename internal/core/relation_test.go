@@ -2,6 +2,59 @@ package core
 
 import "testing"
 
+func TestMergeRelationValueKeepsResolvedMapOverShallowScalar(t *testing.T) {
+	out := map[string]any{}
+	mergeRelationValue(out, "author", map[string]any{
+		"id":  "author123456789",
+		"org": map[string]any{"id": "org123456789", "name": "Acme"},
+	})
+	mergeRelationValue(out, "author", "author123456789")
+
+	author, ok := out["author"].(map[string]any)
+	if !ok || strVal(author, "id") != "author123456789" {
+		t.Fatalf("author = %#v, want resolved map", out["author"])
+	}
+	org, ok := author["org"].(map[string]any)
+	if !ok || strVal(org, "name") != "Acme" {
+		t.Fatalf("author.org = %#v, want nested resolved map", author["org"])
+	}
+}
+
+func TestRelationResolverViewRuleGuardStopsCyclesAndDepth(t *testing.T) {
+	r := newRelationResolver(nil)
+	entered, leave := r.enterViewRule("posts/post123456789")
+	if !entered {
+		t.Fatal("first view-rule evaluation should enter")
+	}
+	defer leave()
+	if entered, _ := r.enterViewRule("posts/post123456789"); entered {
+		t.Fatal("mutually recursive view-rule evaluation should stop at the active record")
+	}
+
+	for i := range maxViewRuleDepth - 1 {
+		entered, _ := r.enterViewRule("posts/child" + string(rune('a'+i)))
+		if !entered {
+			t.Fatalf("enterViewRule stopped at depth %d", i)
+		}
+	}
+	if entered, _ := r.enterViewRule("posts/depth-limit"); entered {
+		t.Fatal("view-rule recursion should stop at the depth limit")
+	}
+}
+
+func TestValidatePathAllowsSystemFieldTerminals(t *testing.T) {
+	r := &relationResolver{}
+	col := map[string]any{"fields": []any{map[string]any{"name": "title", "type": "text"}}}
+	for _, name := range []string{"id", "created", "updated", "collectionId", "collectionName"} {
+		if err := r.validatePath(nil, col, []string{name}, "filter"); err != nil {
+			t.Errorf("validatePath(%q): %v", name, err)
+		}
+	}
+	if err := r.validatePath(nil, col, []string{"bogus"}, "filter"); err == nil {
+		t.Error("validatePath(bogus) succeeded")
+	}
+}
+
 func TestParseExpandMergesSharedPathsAndRejectsDeepPaths(t *testing.T) {
 	tree, err := parseExpand("author,author.org,tags")
 	if err != nil {

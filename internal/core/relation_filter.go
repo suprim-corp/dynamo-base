@@ -8,149 +8,223 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/filter"
 )
 
-// relationResolver caches target collection metadata and records loaded for
-// join filters during a single request.
 type relationResolver struct {
-	app  *App
-	cols map[string]map[string]any
-	recs map[string]map[string]map[string]any
+	app           *App
+	cols          map[string]map[string]any
+	recs          map[string]map[string]map[string]any
+	back          map[string][]backRelation
+	viewRuleStack map[string]bool
+	viewRuleDepth int
 }
 
 func newRelationResolver(app *App) *relationResolver {
-	return &relationResolver{
-		app:  app,
-		cols: map[string]map[string]any{},
-		recs: map[string]map[string]map[string]any{},
+	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}}
+}
+
+func (r *relationResolver) enterViewRule(key string) (bool, func()) {
+	if r.viewRuleStack == nil {
+		r.viewRuleStack = map[string]bool{}
+	}
+	if r.viewRuleStack[key] || r.viewRuleDepth >= maxViewRuleDepth {
+		return false, func() {}
+	}
+	r.viewRuleStack[key] = true
+	r.viewRuleDepth++
+	return true, func() {
+		delete(r.viewRuleStack, key)
+		r.viewRuleDepth--
 	}
 }
 
 func (a *App) ruleContext(ctx context.Context, col, rec map[string]any, actor *Actor, body map[string]any, rule string) *filter.Context {
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Body: body}
 	if rule != "" {
-		if rels, err := newRelationResolver(a).contextFor(ctx, col, rec, rule); err == nil {
+		resolver := newRelationResolver(a)
+		if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, nil, false, rule); err == nil {
 			fctx.Relations = rels
+			fctx.RelationIDs = ids
 		}
 	}
 	return fctx
 }
-
-// contextFor resolves raw target records for trusted server rules.
 func (r *relationResolver) contextFor(ctx context.Context, col, rec map[string]any, exprs ...string) (map[string]any, error) {
-	return r.resolve(ctx, col, rec, nil, false, exprs...)
+	rels, _, err := r.resolveWithIDs(ctx, col, rec, nil, false, exprs...)
+	return rels, err
+}
+func (r *relationResolver) filterContextWithIDs(ctx context.Context, col, rec map[string]any, actor *Actor, exprs ...string) (map[string]any, map[string]any, error) {
+	return r.resolveWithIDs(ctx, col, rec, actor, true, exprs...)
 }
 
-// filterContextFor resolves target records for user filters: each target must
-// satisfy its viewRule and is presented with hidden/auth fields stripped.
-func (r *relationResolver) filterContextFor(ctx context.Context, col, rec map[string]any, actor *Actor, exprs ...string) (map[string]any, error) {
-	return r.resolve(ctx, col, rec, actor, true, exprs...)
-}
-
-func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any, actor *Actor, applyVisibility bool, exprs ...string) (map[string]any, error) {
-	if !strings.Contains(strings.Join(exprs, " "), ".") {
-		return nil, nil
+func (r *relationResolver) resolveWithIDs(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, exprs ...string) (map[string]any, map[string]any, error) {
+	raw := map[string]any{}
+	joined := strings.Join(exprs, " ")
+	if err := r.captureDirectRelationIDs(ctx, col, rec, actor, visible, raw, joined); err != nil {
+		return nil, nil, err
+	}
+	if !strings.Contains(joined, ".") {
+		return nil, raw, nil
 	}
 	out := map[string]any{}
-	for _, f := range collectionFields(col) {
-		if f.Type != "relation" {
-			continue
-		}
-		used := false
-		for _, expr := range exprs {
-			if strings.Contains(expr, f.Name+".") {
-				used = true
-				break
-			}
-		}
-		if !used {
-			continue
-		}
-		ids := relationIDs(rec, f.Name)
-		if len(ids) == 0 {
-			continue
-		}
-		target, err := r.collection(ctx, f.CollectionID)
+	for _, parts := range relationPathIdentifiers(joined) {
+		resolved, err := r.resolvePath(ctx, col, rec, parts, actor, visible, raw)
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			return nil, err
+			return nil, nil, err
 		}
-		found, err := r.records(ctx, collectionID(target), ids)
-		if err != nil {
-			return nil, err
+		for key, value := range resolved {
+			mergeRelationValue(out, key, value)
 		}
-		visible := make([]any, 0, len(ids))
-		for _, id := range ids {
-			targetRec, ok := found[id]
-			if !ok {
-				continue
-			}
-			if applyVisibility {
-				ok, err = r.app.actorCanViewRecord(ctx, target, targetRec, actor, r)
-				if err != nil {
-					return nil, err
-				}
-				if !ok {
-					continue
-				}
-				visible = append(visible, presentRecord(target, targetRec, actor, false))
-			} else {
-				visible = append(visible, targetRec)
-			}
-		}
-		if len(visible) == 0 {
-			continue
-		}
-		if f.MaxSelect <= 1 {
-			out[f.Name] = visible[0]
-			continue
-		}
-		out[f.Name] = visible
 	}
 	if len(out) == 0 {
-		return nil, nil
+		return nil, raw, nil
 	}
-	return out, nil
+	return out, raw, nil
 }
 
-func (r *relationResolver) collection(ctx context.Context, id string) (map[string]any, error) {
-	if col, ok := r.cols[id]; ok {
-		return col, nil
+func (r *relationResolver) captureDirectRelationIDs(ctx context.Context, col, rec map[string]any, actor *Actor, visible bool, raw map[string]any, expr string) error {
+	for _, ident := range filter.Identifiers(expr) {
+		if strings.HasPrefix(ident, "@") || strings.Contains(ident, ".") {
+			continue
+		}
+		field, target, back, err := r.descriptor(ctx, col, ident)
+		if err != nil {
+			return err
+		}
+		if field.Name == "" || target == nil || field.Type != "relation" {
+			continue
+		}
+		if visible && actor != nil && !actor.IsSuper() && field.Hidden {
+			continue
+		}
+		if back {
+			related, _, _, _, err := r.relationRecords(ctx, col, rec, ident, actor, "filter")
+			if err != nil {
+				return err
+			}
+			for _, item := range related {
+				mergeRawRelationValue(raw, ident, strVal(item, "id"))
+			}
+		} else if value, exists := rec[ident]; exists {
+			mergeRawRelationValue(raw, ident, value)
+		}
 	}
-	col, err := r.app.st.GetCollection(ctx, id)
+	return nil
+}
+
+func mergeRawRelationValue(dst map[string]any, key string, value any) {
+	if value == nil {
+		return
+	}
+	values := make([]any, 0)
+	switch v := value.(type) {
+	case []any:
+		values = append(values, v...)
+	case []string:
+		for _, item := range v {
+			values = append(values, item)
+		}
+	default:
+		values = append(values, value)
+	}
+	if existing, ok := dst[key]; ok {
+		merged := make([]any, 0)
+		switch v := existing.(type) {
+		case []any:
+			merged = append(merged, v...)
+		case []string:
+			for _, item := range v {
+				merged = append(merged, item)
+			}
+		default:
+			merged = append(merged, existing)
+		}
+		dst[key] = append(merged, values...)
+		return
+	}
+	if len(values) == 1 && !isRelationValueList(value) {
+		dst[key] = values[0]
+		return
+	}
+	dst[key] = values
+}
+
+func isRelationValueList(value any) bool {
+	switch value.(type) {
+	case []any, []string:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]any, parts []string, actor *Actor, visible bool, raw map[string]any, prefix ...string) (map[string]any, error) {
+	if len(parts) < 2 {
+		return nil, nil
+	}
+	if err := r.validatePath(ctx, col, parts, "filter"); err != nil {
+		return nil, err
+	}
+	name := parts[0]
+	field, target, back, err := r.descriptor(ctx, col, name)
 	if err != nil {
 		return nil, err
 	}
-	r.cols[id] = col
-	return col, nil
-}
-
-func (r *relationResolver) records(ctx context.Context, colID string, ids []string) (map[string]map[string]any, error) {
-	cached := r.recs[colID]
-	if cached == nil {
-		cached = map[string]map[string]any{}
-		r.recs[colID] = cached
+	if visible && actor != nil && !actor.IsSuper() && field.Hidden {
+		return nil, nil
 	}
-	missing := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := cached[id]; !ok {
-			missing = append(missing, id)
+	related, target, field, _, err := r.relationRecords(ctx, col, rec, name, actor, "filter")
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
 		}
+		return nil, err
 	}
-	if len(missing) > 0 {
-		loaded, err := r.app.st.GetRecords(ctx, colID, missing)
-		if err != nil {
-			return nil, err
+	rawName := strings.Join(append(append([]string(nil), prefix...), name), ".")
+	if back {
+		for _, item := range related {
+			mergeRawRelationValue(raw, rawName, strVal(item, "id"))
 		}
-		for _, id := range missing {
-			cached[id] = loaded[id]
-		}
+	} else if rawValue, exists := rec[name]; exists {
+		mergeRawRelationValue(raw, rawName, rawValue)
 	}
-	out := make(map[string]map[string]any, len(ids))
-	for _, id := range ids {
-		if rec := cached[id]; rec != nil {
-			out[id] = rec
+	values := make([]any, 0, len(related))
+	for _, item := range related {
+		if visible {
+			ok, err := r.app.actorCanViewRecord(ctx, target, item, actor, r)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
+		value := item
+		if len(parts) == 2 {
+			if terminal, ok := fieldByName(target, parts[1]); ok && terminal.Type == "relation" && (actor == nil || actor.IsSuper() || !visible || !terminal.Hidden) {
+				if terminalValue, exists := item[parts[1]]; exists {
+					mergeRawRelationValue(raw, strings.Join(append(append([]string(nil), prefix...), name, parts[1]), "."), terminalValue)
+				}
+			}
+		}
+		if visible {
+			value = presentRecord(target, item, actor, false)
+		}
+		if len(parts) > 2 {
+			nested, err := r.resolvePath(ctx, target, item, parts[1:], actor, visible, raw, append(append([]string(nil), prefix...), name)...)
+			if err != nil {
+				return nil, err
+			}
+			value = cloneRecord(value)
+			for key, nestedValue := range nested {
+				value[key] = nestedValue
+			}
+		}
+		values = append(values, value)
 	}
-	return out, nil
+	if len(values) == 0 {
+		return nil, nil
+	}
+	if field.MaxSelect <= 1 && !strings.Contains(name, "_via_") {
+		return map[string]any{name: values[0]}, nil
+	}
+	return map[string]any{name: values}, nil
 }

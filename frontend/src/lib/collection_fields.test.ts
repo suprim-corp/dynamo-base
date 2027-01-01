@@ -68,7 +68,7 @@ describe('collection field helpers', () => {
     assert.equal(canIndexField({ name: 'tags', type: 'select', maxSelect: 1 }), true)
     assert.equal(canIndexField({ name: 'tags', type: 'select', maxSelect: 2 }), false)
     assert.equal(canIndexField({ name: 'author', type: 'relation', maxSelect: 1 }), true)
-    assert.equal(canIndexField({ name: 'authors', type: 'relation', maxSelect: 3 }), false)
+    assert.equal(canIndexField({ name: 'authors', type: 'relation', maxSelect: 3 }), true)
   })
 
   it('normalizes editable fields and duplicates without server ids', () => {

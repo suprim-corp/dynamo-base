@@ -9,7 +9,10 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/filter"
 )
 
-const maxExpandDepth = 6
+const (
+	maxExpandDepth   = 6
+	maxViewRuleDepth = 32
+)
 
 type expandNode struct {
 	children map[string]*expandNode
@@ -51,23 +54,27 @@ func parseExpand(expr string) (*expandNode, error) {
 }
 
 func (a *App) validateExpandTree(ctx context.Context, col map[string]any, node *expandNode) error {
+	resolver := newRelationResolver(a)
+	return a.validateExpandTreeWithResolver(ctx, col, node, resolver)
+}
+
+func (a *App) validateExpandTreeWithResolver(ctx context.Context, col map[string]any, node *expandNode, resolver *relationResolver) error {
 	for fieldName, child := range node.children {
-		f, ok := fieldByName(col, fieldName)
-		if !ok || f.Type != "relation" || f.CollectionID == "" {
-			return &ValidationError{Fields: map[string]string{"expand": fmt.Sprintf("Invalid expand field %q.", fieldName)}}
-		}
-		if len(child.children) == 0 {
-			continue
-		}
-		target, err := a.st.GetCollection(ctx, f.CollectionID)
+		_, target, _, err := resolver.descriptor(ctx, col, fieldName)
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return &ValidationError{Fields: map[string]string{"expand": fmt.Sprintf("Invalid expand field %q.", fieldName)}}
+			var verr *ValidationError
+			if errors.As(err, &verr) {
+				verr.Fields = map[string]string{"expand": verr.Fields["filter"]}
 			}
 			return err
 		}
-		if err := a.validateExpandTree(ctx, target, child); err != nil {
-			return err
+		if target == nil {
+			return &ValidationError{Fields: map[string]string{"expand": fmt.Sprintf("Invalid expand field %q.", fieldName)}}
+		}
+		if len(child.children) > 0 {
+			if err := a.validateExpandTreeWithResolver(ctx, target, child, resolver); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -128,31 +135,45 @@ func (a *App) presentRecordParsed(ctx context.Context, col, rec map[string]any, 
 }
 
 func (a *App) expandRecord(ctx context.Context, col, rec map[string]any, node *expandNode, actor *Actor, resolver *relationResolver) (map[string]any, error) {
+	return a.expandRecordSeen(ctx, col, rec, node, actor, resolver, map[string]bool{}, 0)
+}
+
+func (a *App) expandRecordSeen(ctx context.Context, col, rec map[string]any, node *expandNode, actor *Actor, resolver *relationResolver, seen map[string]bool, depth int) (map[string]any, error) {
+	if depth > maxExpandDepth {
+		return nil, nil
+	}
 	out := map[string]any{}
 	for fieldName, child := range node.children {
-		f, ok := fieldByName(col, fieldName)
-		if !ok || f.Type != "relation" {
-			continue
-		}
-		ids := relationIDs(rec, fieldName)
-		if len(ids) == 0 {
-			continue
-		}
-		target, err := resolver.collection(ctx, f.CollectionID)
+		field, target, back, err := resolver.descriptor(ctx, col, fieldName)
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
+			return nil, err
+		}
+		if actor != nil && !actor.IsSuper() && field.Hidden {
+			continue
+		}
+		if target == nil {
+			continue
+		}
+		var related []map[string]any
+		if back {
+			related, _, _, _, err = resolver.relationRecords(ctx, col, rec, fieldName, actor, "expand")
+		} else {
+			ids := relationIDs(rec, fieldName)
+			found, loadErr := resolver.records(ctx, collectionID(target), ids)
+			err = loadErr
+			for _, id := range ids {
+				if item := found[id]; item != nil {
+					related = append(related, item)
+				}
 			}
-			return nil, err
 		}
-		found, err := resolver.records(ctx, collectionID(target), ids)
 		if err != nil {
 			return nil, err
 		}
-		expandedList := make([]any, 0, len(ids))
-		for _, id := range ids {
-			targetRec, ok := found[id]
-			if !ok {
+		expandedList := make([]any, 0, len(related))
+		for _, targetRec := range related {
+			key := collectionID(target) + "/" + strVal(targetRec, "id")
+			if seen[key] {
 				continue
 			}
 			visible, err := a.actorCanViewRecord(ctx, target, targetRec, actor, resolver)
@@ -162,9 +183,10 @@ func (a *App) expandRecord(ctx context.Context, col, rec map[string]any, node *e
 			if !visible {
 				continue
 			}
+			seen[key] = true
 			presented := presentRecord(target, targetRec, actor, false)
 			if len(child.children) > 0 {
-				nested, err := a.expandRecord(ctx, target, targetRec, child, actor, resolver)
+				nested, err := a.expandRecordSeen(ctx, target, targetRec, child, actor, resolver, seen, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -172,12 +194,13 @@ func (a *App) expandRecord(ctx context.Context, col, rec map[string]any, node *e
 					presented["expand"] = nested
 				}
 			}
+			delete(seen, key)
 			expandedList = append(expandedList, presented)
 		}
 		if len(expandedList) == 0 {
 			continue
 		}
-		if f.MaxSelect <= 1 {
+		if !back && field.MaxSelect <= 1 {
 			out[fieldName] = expandedList[0]
 		} else {
 			out[fieldName] = expandedList
@@ -197,9 +220,19 @@ func (a *App) actorCanViewRecord(ctx context.Context, col, rec map[string]any, a
 	if *rule == "" {
 		return true, nil
 	}
+	key := collectionID(col) + "/" + strVal(rec, "id")
+	entered, leave := resolver.enterViewRule(key)
+	if !entered {
+		return false, nil
+	}
+	defer leave()
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap()}
-	if rels, err := resolver.contextFor(ctx, col, rec, *rule); err == nil {
+	// View rules use trusted raw relation records. Applying response visibility
+	// here recursively re-enters mutually referencing view rules and can hide
+	// RelationIDs that the rule needs to evaluate.
+	if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, nil, false, *rule); err == nil {
 		fctx.Relations = rels
+		fctx.RelationIDs = ids
 	}
 	return filter.Match(*rule, fctx)
 }

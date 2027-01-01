@@ -6,6 +6,8 @@ export async function runRelationFlow(adminPb, baseUrl) {
   let tags
   let authors
   let books
+  let comments
+  let commentsService
   let acme
   let goTag
   let rustTag
@@ -13,6 +15,7 @@ export async function runRelationFlow(adminPb, baseUrl) {
   let ada
   let secretAuthor
   let secretBook
+  let firstBook
 
   await step("relation collections validate targets and expose metadata", async () => {
     orgs = await adminPb.collections.create({
@@ -56,7 +59,7 @@ export async function runRelationFlow(adminPb, baseUrl) {
       fields: [
         { name: "title", type: "text", required: true },
         { name: "author", type: "relation", collectionId: authors.id, maxSelect: 1, cascadeDelete: true, indexed: true },
-        { name: "tags", type: "relation", collectionId: tags.id, maxSelect: 2 },
+        { name: "tags", type: "relation", collectionId: tags.id, maxSelect: 2, indexed: true },
       ],
       listRule: "",
       viewRule: "",
@@ -70,12 +73,27 @@ export async function runRelationFlow(adminPb, baseUrl) {
     assert.equal(authorField.maxSelect, 1)
     assert.equal(authorField.cascadeDelete, true)
     assert.equal(authorField.indexed, true)
+    assert.equal(books.fields.find((f) => f.name === "tags").indexed, true)
+    comments = await adminPb.collections.create({
+      name: "sdk_rel_comments",
+      type: "base",
+      fields: [
+        { name: "body", type: "text", required: true },
+        { name: "book", type: "relation", collectionId: books.id, maxSelect: 1, indexed: true },
+      ],
+      listRule: "",
+      viewRule: "",
+      createRule: "",
+      updateRule: "",
+      deleteRule: "",
+    })
   })
 
   const orgsService = adminPb.collection("sdk_rel_orgs")
   const tagsService = adminPb.collection("sdk_rel_tags")
   const authorsService = adminPb.collection("sdk_rel_authors")
   const booksService = adminPb.collection("sdk_rel_books")
+  commentsService = adminPb.collection("sdk_rel_comments")
 
   await step("creating relation records validates referenced ids", async () => {
     acme = await orgsService.create({ name: "Acme" })
@@ -95,6 +113,8 @@ export async function runRelationFlow(adminPb, baseUrl) {
       tags: [goTag.id, rustTag.id],
     })
     secretBook = await booksService.create({ title: "Book Secret", author: secretAuthor.id })
+    firstBook = book
+    await commentsService.create({ body: "First comment", book: book.id })
     assert.equal(book.author, ada.id)
     assert.deepEqual(book.tags, [goTag.id, rustTag.id])
     assert.equal(secretBook.author, secretAuthor.id)
@@ -201,19 +221,28 @@ export async function runRelationFlow(adminPb, baseUrl) {
     assert.equal(adminHidden.totalItems, 1)
   })
 
-  await step("unsupported deeper and back-relation filters return 400", async () => {
-    await assert.rejects(
-      booksService.getList(1, 10, { filter: 'author.org.name = "Acme"' }),
-      isClientError(400, (err) => {
-        assert.equal(err.response.data.filter.message, "Multi-hop relation filters are not supported.")
-      }),
+  await step("back-relations and multi-hop filters use indexed relations", async () => {
+	const backExpanded = await booksService.getOne(
+		firstBook.id,
+		{ expand: "sdk_rel_comments_via_book" },
+	)
+	assert.equal(backExpanded.expand.sdk_rel_comments_via_book[0].body, "First comment")
+	const byComment = await booksService.getList(1, 10, {
+		filter: adminPb.filter(
+			'sdk_rel_comments_via_book.body = {:body}',
+			{ body: "First comment" },
+		),
+    })
+    assert.equal(byComment.totalItems, 1)
+    const byOrg = await booksService.getList(1, 10, {
+      filter: adminPb.filter('author.org.name = {:name}', { name: "Acme" }),
+    })
+    assert.equal(byOrg.totalItems, 2)
+    const tagBack = await tagsService.getOne(
+      goTag.id,
+      { expand: "sdk_rel_books_via_tags" },
     )
-    await assert.rejects(
-      booksService.getList(1, 10, { filter: 'comments_via_post.title = "x"' }),
-      isClientError(400, (err) => {
-        assert.equal(err.response.data.filter.message, "Back-relation filters are not supported.")
-      }),
-    )
+    assert.equal(tagBack.expand.sdk_rel_books_via_tags[0].title, "Book One")
   })
 
   await step("relation set modifiers append and subtract multi ids", async () => {

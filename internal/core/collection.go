@@ -89,7 +89,7 @@ func indexedFieldSpecs(col map[string]any) []store.IndexField {
 	var out []store.IndexField
 	for _, f := range collectionFields(col) {
 		if f.Indexed {
-			out = append(out, store.IndexField{Name: f.Name, Type: f.Type})
+			out = append(out, store.IndexField{Name: f.Name, Type: f.Type, Multi: f.Type == "relation" && f.MaxSelect > 1})
 		}
 	}
 	return out
@@ -101,7 +101,11 @@ func indexSignature(col map[string]any) string {
 	specs := indexedFieldSpecs(col)
 	parts := make([]string, 0, len(specs))
 	for _, f := range specs {
-		parts = append(parts, f.Name+":"+f.Type)
+		part := f.Name + ":" + f.Type
+		if f.Multi {
+			part += ":multi"
+		}
+		parts = append(parts, part)
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, "|")

@@ -2,14 +2,11 @@ package core
 
 import (
 	"context"
-	"errors"
-	"math"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/filter"
-	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
 func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor, q map[string][]string) (ListResult, error) {
@@ -39,7 +36,7 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 		}
 	}
 
-	if err := validateFilterRelationPaths(col, filterExpr); err != nil {
+	if err := validateFilterRelationPaths(ctx, a, col, filterExpr); err != nil {
 		return ListResult{}, err
 	}
 	filterProg, err := filter.Compile(filterExpr)
@@ -82,22 +79,24 @@ func (a *App) ListRecords(ctx context.Context, col map[string]any, actor *Actor,
 	match := func(rec map[string]any) (bool, error) {
 		if ruleProg != nil {
 			ruleCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
-			ruleRels, err := relResolver.contextFor(ctx, col, rec, ruleExpr)
+			ruleRels, ruleIDs, err := relResolver.resolveWithIDs(ctx, col, rec, nil, false, ruleExpr)
 			if err != nil {
 				return false, err
 			}
 			ruleCtx.Relations = ruleRels
+			ruleCtx.RelationIDs = ruleIDs
 			ok, err := ruleProg.Match(ruleCtx)
 			if err != nil || !ok {
 				return false, err
 			}
 		}
 		filterCtx := &filter.Context{Record: rec, Auth: actor.AuthMap(), Query: qmap, Now: now}
-		filterRels, err := relResolver.filterContextFor(ctx, col, rec, actor, filterExpr)
+		filterRels, filterIDs, err := relResolver.filterContextWithIDs(ctx, col, rec, actor, filterExpr)
 		if err != nil {
 			return false, err
 		}
 		filterCtx.Relations = filterRels
+		filterCtx.RelationIDs = filterIDs
 		return filterProg.Match(filterCtx)
 	}
 	if plan.ordered {
@@ -234,26 +233,4 @@ func (a *App) listOrdered(
 		Items:      items,
 		NextCursor: nextCursor,
 	}, nil
-}
-
-func pagesFor(total, perPage int) int {
-	if total <= 0 || perPage <= 0 {
-		return 0
-	}
-	return int(math.Ceil(float64(total) / float64(perPage)))
-}
-
-func presentRecords(col map[string]any, actor *Actor, records []map[string]any, fieldsParam string) []map[string]any {
-	items := make([]map[string]any, 0, len(records))
-	for _, rec := range records {
-		items = append(items, applyFields(presentRecord(col, rec, actor, false), fieldsParam))
-	}
-	return items
-}
-
-func mapQueryError(err error) error {
-	if errors.Is(err, store.ErrInvalidCursor) {
-		return &ValidationError{Fields: map[string]string{"cursor": "Invalid cursor."}}
-	}
-	return err
 }
