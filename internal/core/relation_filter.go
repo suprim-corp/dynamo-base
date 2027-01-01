@@ -152,6 +152,12 @@ func mergeRelationValue(dst map[string]any, key string, value any) {
 		return
 	}
 	if !incomingIsMap && !incomingIsList {
+		// A resolved nested relation map contains more useful data than a
+		// shallow scalar encountered later. Keep it, while still allowing a
+		// scalar to replace an unresolved value.
+		if currentIsMap {
+			return
+		}
 		dst[key] = value
 		return
 	}

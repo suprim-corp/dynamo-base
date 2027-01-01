@@ -150,7 +150,12 @@ func (r *relationResolver) validatePath(ctx context.Context, col map[string]any,
 	}
 	if len(parts) == 1 {
 		if _, ok := fieldByName(col, parts[0]); !ok {
-			return &ValidationError{Fields: map[string]string{fieldKey: fmt.Sprintf("Invalid relation path field %q.", parts[0])}}
+			switch parts[0] {
+			case "id", "created", "updated", "collectionId", "collectionName":
+				return nil
+			default:
+				return &ValidationError{Fields: map[string]string{fieldKey: fmt.Sprintf("Invalid relation path field %q.", parts[0])}}
+			}
 		}
 		return nil
 	}
