@@ -1,10 +1,15 @@
 package core
 
+import "context"
+
 // validateFilterRelationPaths rejects unsupported join shapes instead of
 // silently evaluating them against missing values.
-func validateFilterRelationPaths(col map[string]any, expr string) error {
-	// Relation descriptors are resolved by relationResolver with the request
-	// context, because a `_via_` name is defined by the source collection's
-	// relation field rather than by the target collection schema.
+func validateFilterRelationPaths(ctx context.Context, app *App, col map[string]any, expr string) error {
+	resolver := newRelationResolver(app)
+	for _, path := range relationPathIdentifiers(expr) {
+		if err := resolver.validatePath(ctx, col, path, "filter"); err != nil {
+			return err
+		}
+	}
 	return nil
 }

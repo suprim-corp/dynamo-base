@@ -46,7 +46,7 @@ func (r *relationResolver) resolve(ctx context.Context, col, rec map[string]any,
 			return nil, err
 		}
 		for key, value := range resolved {
-			out[key] = value
+			mergeRelationValue(out, key, value)
 		}
 	}
 	if len(out) == 0 {
@@ -63,7 +63,14 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		return nil, err
 	}
 	name := parts[0]
-	related, target, field, _, err := r.relationRecords(ctx, col, rec, name)
+	field, target, _, err := r.descriptor(ctx, col, name)
+	if err != nil {
+		return nil, err
+	}
+	if visible && actor != nil && !actor.IsSuper() && field.Hidden {
+		return nil, nil
+	}
+	related, target, field, _, err := r.relationRecords(ctx, col, rec, name, actor, "filter")
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
@@ -104,6 +111,53 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		return map[string]any{name: values[0]}, nil
 	}
 	return map[string]any{name: values}, nil
+}
+
+func mergeRelationValue(dst map[string]any, key string, value any) {
+	incomingMap, incomingIsMap := value.(map[string]any)
+	currentMap, currentIsMap := dst[key].(map[string]any)
+	if incomingIsMap && currentIsMap {
+		for child, childValue := range incomingMap {
+			mergeRelationValue(currentMap, child, childValue)
+		}
+		return
+	}
+	incomingList, incomingIsList := value.([]any)
+	currentList, currentIsList := dst[key].([]any)
+	if incomingIsList && currentIsList {
+		for _, incomingItem := range incomingList {
+			incomingRecord, ok := incomingItem.(map[string]any)
+			if !ok {
+				currentList = append(currentList, incomingItem)
+				continue
+			}
+			merged := false
+			for index, currentItem := range currentList {
+				currentRecord, ok := currentItem.(map[string]any)
+				if !ok || strVal(currentRecord, "id") != strVal(incomingRecord, "id") || strVal(currentRecord, "id") == "" {
+					continue
+				}
+				for child, childValue := range incomingRecord {
+					mergeRelationValue(currentRecord, child, childValue)
+				}
+				currentList[index] = currentRecord
+				merged = true
+				break
+			}
+			if !merged {
+				currentList = append(currentList, incomingItem)
+			}
+		}
+		dst[key] = currentList
+		return
+	}
+	if !incomingIsMap && !incomingIsList {
+		dst[key] = value
+		return
+	}
+	if _, exists := dst[key]; !exists {
+		dst[key] = value
+	}
 }
 
 func cloneRecord(in map[string]any) map[string]any {

@@ -145,12 +145,15 @@ func (a *App) expandRecordSeen(ctx context.Context, col, rec map[string]any, nod
 		if err != nil {
 			return nil, err
 		}
+		if actor != nil && !actor.IsSuper() && field.Hidden {
+			continue
+		}
 		if target == nil {
 			continue
 		}
 		var related []map[string]any
 		if back {
-			related, _, _, _, err = resolver.relationRecords(ctx, col, rec, fieldName)
+			related, _, _, _, err = resolver.relationRecords(ctx, col, rec, fieldName, actor, "expand")
 		} else {
 			ids := relationIDs(rec, fieldName)
 			found, loadErr := resolver.records(ctx, collectionID(target), ids)
@@ -166,7 +169,7 @@ func (a *App) expandRecordSeen(ctx context.Context, col, rec map[string]any, nod
 		}
 		expandedList := make([]any, 0, len(related))
 		for _, targetRec := range related {
-			key := collectionID(target) + "/" + strVal(targetRec, "id") + "/" + fieldName
+			key := collectionID(target) + "/" + strVal(targetRec, "id")
 			if seen[key] {
 				continue
 			}
@@ -188,6 +191,7 @@ func (a *App) expandRecordSeen(ctx context.Context, col, rec map[string]any, nod
 					presented["expand"] = nested
 				}
 			}
+			delete(seen, key)
 			expandedList = append(expandedList, presented)
 		}
 		if len(expandedList) == 0 {

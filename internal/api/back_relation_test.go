@@ -25,7 +25,6 @@ func TestBackRelationsAndMultiHopAPI(t *testing.T) {
 	}
 	authors := create("authors", []any{map[string]any{"name": "name", "type": "text"}, map[string]any{"name": "org", "type": "relation", "collectionId": orgID, "indexed": true}})
 	authorID := authors["id"].(string)
-	create("profiles", []any{map[string]any{"name": "name", "type": "text"}, map[string]any{"name": "org", "type": "relation", "collectionId": orgID, "indexed": true}})
 	books := create("books", []any{map[string]any{"name": "title", "type": "text"}, map[string]any{"name": "author", "type": "relation", "collectionId": authorID, "indexed": true}})
 	create("comments", []any{map[string]any{"name": "body", "type": "text"}, map[string]any{"name": "book", "type": "relation", "collectionId": books["id"], "indexed": true}})
 	status, author := e.do("POST", "/api/collections/authors/records", su, map[string]any{"name": "Ada", "org": orgRecord["id"]})
@@ -53,9 +52,13 @@ func TestBackRelationsAndMultiHopAPI(t *testing.T) {
 		t.Fatalf("back filter = %d %v", status, filtered)
 	}
 	status, direct := e.do("GET", "/api/collections/books/records?filter="+url.QueryEscape(`author.name = "Ada"`), su, nil)
-	t.Logf("direct=%v", direct)
+	if status != http.StatusOK || direct["totalItems"] != json.Number("1") {
+		t.Fatalf("direct filter = %d %v", status, direct)
+	}
 	status, authorView := e.do("GET", "/api/collections/authors/records?expand="+url.QueryEscape("org"), su, nil)
-	t.Logf("author=%v", authorView)
+	if status != http.StatusOK || len(authorView["items"].([]any)) != 1 {
+		t.Fatalf("author expand = %d %v", status, authorView)
+	}
 	status, multi := e.do("GET", "/api/collections/books/records?filter="+url.QueryEscape(`author.org.name = "Acme"`), su, nil)
 	if status != http.StatusOK || multi["totalItems"] != json.Number("1") {
 		t.Fatalf("multi-hop filter = %d %v", status, multi)

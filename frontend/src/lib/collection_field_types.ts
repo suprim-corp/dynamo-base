@@ -191,7 +191,7 @@ export function canIndexField(field: CollectionField): boolean {
   if (!INDEXABLE_TYPES[field.type]) {
     return false
   }
-  if (field.type === 'select' || field.type === 'relation') {
+  if (field.type === 'select') {
     return numberOrDefault(field.maxSelect, 1) <= 1
   }
   return true

@@ -10,7 +10,10 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/store"
 )
 
-const maxBackRelationRecords = 1000
+const (
+	maxBackRelationRecords = 1000
+	maxBackRelationScan    = 10000
+)
 
 type backRelation struct {
 	name  string
@@ -35,7 +38,7 @@ func (r *relationResolver) backRelationsFor(ctx context.Context, target map[stri
 	rels := make([]backRelation, 0)
 	for _, source := range collections {
 		for _, field := range collectionFields(source) {
-			if field.Type != "relation" || field.CollectionID == "" {
+			if field.Type != "relation" || field.CollectionID == "" || field.Hidden {
 				continue
 			}
 			if field.CollectionID != collectionID(target) && field.CollectionID != collectionName(target) {
@@ -74,7 +77,7 @@ func (r *relationResolver) descriptor(ctx context.Context, col map[string]any, n
 	return FieldDef{}, nil, false, nil
 }
 
-func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[string]any, name string) ([]map[string]any, map[string]any, FieldDef, bool, error) {
+func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[string]any, name string, actor *Actor, errorField string) ([]map[string]any, map[string]any, FieldDef, bool, error) {
 	field, target, back, err := r.descriptor(ctx, col, name)
 	if err != nil || target == nil {
 		return nil, target, field, back, err
@@ -103,18 +106,29 @@ func (r *relationResolver) relationRecords(ctx context.Context, col, rec map[str
 		Ascending:    true,
 	}
 	out := make([]map[string]any, 0)
+	rawCount := 0
 	for {
 		batch, err := r.app.st.QueryRecords(ctx, query)
 		if err != nil {
 			return nil, target, field, back, err
 		}
 		for _, candidate := range batch.Items {
-			out = append(out, candidate.Record)
-			if len(out) > maxBackRelationRecords {
+			rawCount++
+			if rawCount > maxBackRelationScan || (actor != nil && actor.IsSuper() && len(out) >= maxBackRelationRecords) {
 				return nil, target, field, back, &ValidationError{Fields: map[string]string{
-					"expand": fmt.Sprintf("Back-relation %q has more than %d records.", name, maxBackRelationRecords),
+					errorField: fmt.Sprintf("Back-relation %q has more than %d visible records.", name, maxBackRelationRecords),
 				}}
 			}
+			if actor != nil && !actor.IsSuper() {
+				ok, err := r.app.actorCanViewRecord(ctx, target, candidate.Record, actor, r)
+				if err != nil {
+					return nil, target, field, back, err
+				}
+				if !ok {
+					continue
+				}
+			}
+			out = append(out, candidate.Record)
 		}
 		if batch.NextCursor == "" {
 			break
