@@ -9,7 +9,10 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/filter"
 )
 
-const maxExpandDepth = 6
+const (
+	maxExpandDepth   = 6
+	maxViewRuleDepth = 32
+)
 
 type expandNode struct {
 	children map[string]*expandNode
@@ -217,8 +220,17 @@ func (a *App) actorCanViewRecord(ctx context.Context, col, rec map[string]any, a
 	if *rule == "" {
 		return true, nil
 	}
+	key := collectionID(col) + "/" + strVal(rec, "id")
+	entered, leave := resolver.enterViewRule(key)
+	if !entered {
+		return true, nil
+	}
+	defer leave()
 	fctx := &filter.Context{Record: rec, Auth: actor.AuthMap()}
-	if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, actor, true, *rule); err == nil {
+	// View rules use trusted raw relation records. Applying response visibility
+	// here recursively re-enters mutually referencing view rules and can hide
+	// RelationIDs that the rule needs to evaluate.
+	if rels, ids, err := resolver.resolveWithIDs(ctx, col, rec, nil, false, *rule); err == nil {
 		fctx.Relations = rels
 		fctx.RelationIDs = ids
 	}

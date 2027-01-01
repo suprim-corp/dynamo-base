@@ -20,6 +20,28 @@ func TestMergeRelationValueKeepsResolvedMapOverShallowScalar(t *testing.T) {
 	}
 }
 
+func TestRelationResolverViewRuleGuardStopsCyclesAndDepth(t *testing.T) {
+	r := newRelationResolver(nil)
+	entered, leave := r.enterViewRule("posts/post123456789")
+	if !entered {
+		t.Fatal("first view-rule evaluation should enter")
+	}
+	defer leave()
+	if entered, _ := r.enterViewRule("posts/post123456789"); entered {
+		t.Fatal("mutually recursive view-rule evaluation should stop at the active record")
+	}
+
+	for i := range maxViewRuleDepth - 1 {
+		entered, _ := r.enterViewRule("posts/child" + string(rune('a'+i)))
+		if !entered {
+			t.Fatalf("enterViewRule stopped at depth %d", i)
+		}
+	}
+	if entered, _ := r.enterViewRule("posts/depth-limit"); entered {
+		t.Fatal("view-rule recursion should stop at the depth limit")
+	}
+}
+
 func TestValidatePathAllowsSystemFieldTerminals(t *testing.T) {
 	r := &relationResolver{}
 	col := map[string]any{"fields": []any{map[string]any{"name": "title", "type": "text"}}}

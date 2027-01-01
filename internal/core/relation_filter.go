@@ -9,14 +9,31 @@ import (
 )
 
 type relationResolver struct {
-	app  *App
-	cols map[string]map[string]any
-	recs map[string]map[string]map[string]any
-	back map[string][]backRelation
+	app           *App
+	cols          map[string]map[string]any
+	recs          map[string]map[string]map[string]any
+	back          map[string][]backRelation
+	viewRuleStack map[string]bool
+	viewRuleDepth int
 }
 
 func newRelationResolver(app *App) *relationResolver {
 	return &relationResolver{app: app, cols: map[string]map[string]any{}, recs: map[string]map[string]map[string]any{}, back: map[string][]backRelation{}}
+}
+
+func (r *relationResolver) enterViewRule(key string) (bool, func()) {
+	if r.viewRuleStack == nil {
+		r.viewRuleStack = map[string]bool{}
+	}
+	if r.viewRuleStack[key] || r.viewRuleDepth >= maxViewRuleDepth {
+		return false, func() {}
+	}
+	r.viewRuleStack[key] = true
+	r.viewRuleDepth++
+	return true, func() {
+		delete(r.viewRuleStack, key)
+		r.viewRuleDepth--
+	}
 }
 
 func (a *App) ruleContext(ctx context.Context, col, rec map[string]any, actor *Actor, body map[string]any, rule string) *filter.Context {
@@ -210,45 +227,4 @@ func (r *relationResolver) resolvePath(ctx context.Context, col, rec map[string]
 		return map[string]any{name: values[0]}, nil
 	}
 	return map[string]any{name: values}, nil
-}
-
-func (r *relationResolver) collection(ctx context.Context, id string) (map[string]any, error) {
-	if col, ok := r.cols[id]; ok {
-		return col, nil
-	}
-	col, err := r.app.st.GetCollection(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	r.cols[id] = col
-	return col, nil
-}
-func (r *relationResolver) records(ctx context.Context, colID string, ids []string) (map[string]map[string]any, error) {
-	cached := r.recs[colID]
-	if cached == nil {
-		cached = map[string]map[string]any{}
-		r.recs[colID] = cached
-	}
-	missing := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := cached[id]; !ok {
-			missing = append(missing, id)
-		}
-	}
-	if len(missing) > 0 {
-		loaded, err := r.app.st.GetRecords(ctx, colID, missing)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range missing {
-			cached[id] = loaded[id]
-		}
-	}
-	out := make(map[string]map[string]any, len(ids))
-	for _, id := range ids {
-		if rec := cached[id]; rec != nil {
-			out[id] = rec
-		}
-	}
-	return out, nil
 }
