@@ -25,6 +25,10 @@ function emptyForm(): SettingsForm {
     cooldownSeconds: '',
     rateLimitPerMinute: '',
     maxChallengeAttempts: '',
+    batchEnabled: false,
+    batchMaxRequests: '',
+    batchTimeout: '',
+    batchMaxBodySize: '',
   }
 }
 

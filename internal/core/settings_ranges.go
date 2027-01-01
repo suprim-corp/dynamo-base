@@ -44,6 +44,43 @@ func applyLogSetting(s *Settings, key string, value any, path string, verr *Vali
 	return false
 }
 
+func applyBatchSetting(s *Settings, key string, value any, path string, verr *ValidationError) bool {
+	if key == "enabled" {
+		v, ok := value.(bool)
+		if !ok {
+			verr.add(path, "Must be a boolean.")
+			return false
+		}
+		s.Batch.Enabled = v
+		return true
+	}
+	var min, max int64
+	switch key {
+	case "maxRequests":
+		min, max = 1, maxBatchRequests
+	case "timeout":
+		min, max = 1, maxBatchTimeout
+	case "maxBodySize":
+		min, max = 1, maxUploadBytesLimit
+	default:
+		return false
+	}
+	v, ok := settingInt64(value)
+	if !ok || v < min || v > max {
+		verr.add(path, fmt.Sprintf("Must be an integer between %d and %d.", min, max))
+		return false
+	}
+	switch key {
+	case "maxRequests":
+		s.Batch.MaxRequests = int(v)
+	case "timeout":
+		s.Batch.Timeout = v
+	default:
+		s.Batch.MaxBodySize = v
+	}
+	return true
+}
+
 func applyAuthSetting(s *Settings, key string, value any, path string, verr *ValidationError) bool {
 	switch key {
 	case "tokenTTLSeconds":

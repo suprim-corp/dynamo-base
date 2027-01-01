@@ -117,6 +117,7 @@ type Store interface {
 	ListRecords(ctx context.Context, collectionID string) ([]map[string]any, error)
 	ListRecordsConsistent(ctx context.Context, collectionID string) ([]map[string]any, error)
 	DeleteRecords(ctx context.Context, collectionID string) error
+	CommitRecordWrites(ctx context.Context, writes []RecordWrite) error
 
 	PutAuthToken(ctx context.Context, collectionID, recordID, tokenType string, token map[string]any) error
 

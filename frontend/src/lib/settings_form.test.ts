@@ -22,6 +22,7 @@ const original: Settings = {
     rateLimitPerMinute: 10,
     maxChallengeAttempts: 5,
   },
+  batch: { enabled: false, maxRequests: 50, timeout: 3, maxBodySize: 134217728 },
   services: {
     mailConfigured: false,
     fileStorageConfigured: false,
@@ -47,6 +48,20 @@ describe('settings form', () => {
       logs: { retentionDays: 14 },
       cors: { allowedOrigins: ['https://a.example', 'https://b.example'] },
     })
+  })
+
+  it('sends batch settings under the batch group and validates their ranges', () => {
+    const form = settingsToForm(original)
+    form.batchEnabled = true
+    form.batchMaxRequests = '20'
+    assert.deepEqual(buildSettingsPatch(original, form), {
+      batch: { enabled: true, maxRequests: 20 },
+    })
+    form.batchMaxRequests = '101'
+    form.batchTimeout = '0'
+    const errors = validateSettingsForm(form)
+    assert.match(errors.batchMaxRequests ?? '', /between 1 and 100/)
+    assert.match(errors.batchTimeout ?? '', /between 1 and 600/)
   })
 
   it('treats a reordered origin list as a change and dedupes entries', () => {

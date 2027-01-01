@@ -27,6 +27,13 @@ export interface SettingsAuth {
   maxChallengeAttempts: number
 }
 
+export interface SettingsBatch {
+  enabled: boolean
+  maxRequests: number
+  timeout: number
+  maxBodySize: number
+}
+
 export interface SettingsServices {
   mailConfigured: boolean
   fileStorageConfigured: boolean
@@ -40,6 +47,7 @@ export interface Settings {
   limits: SettingsLimits
   logs: SettingsLogs
   auth: SettingsAuth
+  batch: SettingsBatch
   services: SettingsServices
 }
 

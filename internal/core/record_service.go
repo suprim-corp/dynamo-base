@@ -117,7 +117,7 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			a.deleteAuthTokensForRecord(ctx, col, strVal(existing, "id"))
 			_ = a.st.DeleteOAuth2LinksForRecord(ctx, collectionID(col), strVal(existing, "id"))
 			if collectionIsAuth(col) {
-				a.realtime.syncAuthRecord(col, "delete", existing)
+				a.syncAuthRecord(col, "delete", existing)
 			}
 			if cascadeErr := a.cascadeRelationDeletes(ctx, col, id, map[string]bool{}); cascadeErr != nil {
 				return cascadeErr

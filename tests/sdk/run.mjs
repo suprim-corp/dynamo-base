@@ -13,6 +13,7 @@ import { runEmailFlow } from "./email-flow.mjs"
 import { runOTPFlow } from "./otp-flow.mjs"
 import { runTOTPFlow } from "./totp-flow.mjs"
 import { runOAuth2Flow } from "./oauth2-flow.mjs"
+import { runBatchFlow } from "./batch-flow.mjs"
 
 if (typeof globalThis.EventSource === "undefined") {
   globalThis.EventSource = EventSource
@@ -191,6 +192,7 @@ await runIndexFlow(pb, baseUrl)
 await runRelationFlow(pb, baseUrl)
 await runFileFlow(pb, baseUrl)
 await runRealtimeFlow(pb, baseUrl)
+await runBatchFlow(pb, baseUrl)
 const mailDir = process.env.POCKETBASE_MAIL_DIR
 if (mailDir) {
   await runEmailFlow(pb, baseUrl, mailDir)

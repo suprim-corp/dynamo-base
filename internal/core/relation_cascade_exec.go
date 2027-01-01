@@ -103,7 +103,7 @@ func (a *App) executeValidCascadePlan(ctx context.Context, cols []map[string]any
 			}
 			a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
 			if collectionIsAuth(cols[planned.colIdx]) {
-				a.realtime.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
+				a.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
 			}
 			cid := collectionID(cols[planned.colIdx])
 			if deletedByCol[cid] == nil {
@@ -127,7 +127,7 @@ func (a *App) deleteCascadeRoots(ctx context.Context, cols []map[string]any, lev
 		}
 		a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
 		if collectionIsAuth(cols[planned.colIdx]) {
-			a.realtime.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
+			a.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
 		}
 	}
 	cid := collectionID(targetCol)

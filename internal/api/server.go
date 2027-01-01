@@ -6,15 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/suprim-corp/dynamo-base/internal/adminui"
-	"github.com/suprim-corp/dynamo-base/internal/blobstore"
 	"github.com/suprim-corp/dynamo-base/internal/core"
 )
 
@@ -155,6 +152,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/collections/{collection}/request-email-change", s.handleRequestEmailChange)
 	s.mux.HandleFunc("POST /api/collections/{collection}/confirm-email-change", s.handleConfirmEmailChange)
 
+	s.mux.HandleFunc("POST /api/batch", s.handleBatch)
+
 	s.mux.HandleFunc("GET /api/realtime", s.handleRealtimeConnect)
 	s.mux.HandleFunc("POST /api/realtime", s.handleRealtimeSubscribe)
 
@@ -178,107 +177,11 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string, data any) {
-	if data == nil {
-		data = map[string]any{}
-	}
-	writeJSON(w, status, apiError{Status: status, Message: message, Data: data})
+	writeJSON(w, status, newAPIError(status, message, data))
 }
 
 func fieldError(message string) map[string]any {
 	return map[string]any{"code": "validation_invalid", "message": message}
-}
-
-// handleError maps core errors to PocketBase-style HTTP errors.
-func (s *Server) handleError(w http.ResponseWriter, r *http.Request, err error, badRequestMessage string) {
-	var verr *core.ValidationError
-	if errors.As(err, &verr) {
-		data := make(map[string]any, len(verr.Fields))
-		for field, msg := range verr.Fields {
-			data[field] = fieldError(msg)
-		}
-		msg := badRequestMessage
-		if msg == "" {
-			msg = "An error occurred while validating the submitted data."
-		}
-		writeError(w, http.StatusBadRequest, msg, data)
-		return
-	}
-
-	var fe *core.ForbiddenError
-	if errors.As(err, &fe) {
-		writeError(w, http.StatusForbidden, fe.Message, nil)
-		return
-	}
-
-	var rl *core.RateLimitError
-	if errors.As(err, &rl) {
-		seconds := int(math.Ceil(rl.RetryAfter.Seconds()))
-		if seconds < 1 {
-			seconds = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
-		writeError(w, http.StatusTooManyRequests, "Too many requests.", nil)
-		return
-	}
-
-	switch {
-	case errors.Is(err, core.ErrInvalidOTP):
-		writeError(w, http.StatusBadRequest, "Invalid or expired OTP.", nil)
-	case errors.Is(err, core.ErrInvalidTOTP):
-		writeError(w, http.StatusBadRequest, "Invalid TOTP code.", nil)
-	case errors.Is(err, core.ErrInvalidMFA):
-		writeError(w, http.StatusBadRequest, "Invalid or expired MFA session.", nil)
-	case errors.Is(err, core.ErrMFADifferentMethod):
-		writeError(w, http.StatusBadRequest, "A different authentication method is required.", nil)
-	case errors.Is(err, core.ErrTOTPNotConfigured):
-		writeError(w, http.StatusServiceUnavailable, "TOTP is not configured.", nil)
-	case errors.Is(err, core.ErrOTPNotConfigured):
-		writeError(w, http.StatusServiceUnavailable, "OTP is not configured.", nil)
-	case errors.Is(err, core.ErrOAuth2NotConfigured):
-		writeError(w, http.StatusServiceUnavailable, "OAuth2 authentication is not configured.", nil)
-	case errors.Is(err, core.ErrOAuth2Exchange):
-		writeError(w, http.StatusBadRequest, "Failed to fetch OAuth2 token.", nil)
-	case errors.Is(err, core.ErrOAuth2UserInfo):
-		writeError(w, http.StatusBadRequest, "Failed to fetch OAuth2 user.", nil)
-	case errors.Is(err, core.ErrOAuth2State):
-		writeError(w, http.StatusBadRequest, "Invalid or expired OAuth2 state.", nil)
-	case errors.Is(err, core.ErrOAuth2EmailRequired):
-		writeError(w, http.StatusBadRequest, "The OAuth2 provider did not return a verified email.", nil)
-	case errors.Is(err, core.ErrOAuth2AccountConflict):
-		writeError(w, http.StatusBadRequest, "Failed to authenticate.", nil)
-	case errors.Is(err, core.ErrInvalidToken):
-		writeError(w, http.StatusBadRequest, "Failed to verify token.", map[string]any{
-			"token": map[string]any{
-				"code":    "validation_invalid_token",
-				"message": "Invalid or expired token.",
-			},
-		})
-	case errors.Is(err, core.ErrMailNotConfigured):
-		writeError(w, http.StatusServiceUnavailable, "Mail delivery is not configured.", nil)
-	case errors.Is(err, core.ErrMailDelivery):
-		writeError(w, http.StatusBadGateway, "Failed to send email.", nil)
-	case errors.Is(err, blobstore.ErrNotConfigured):
-		writeError(w, http.StatusServiceUnavailable, "File storage is not configured.", nil)
-	case errors.Is(err, blobstore.ErrNotFound):
-		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
-	case errors.Is(err, core.ErrForbidden):
-		writeError(w, http.StatusForbidden, "Only superusers can perform this action.", nil)
-	case errors.Is(err, core.ErrRecordModified):
-		writeError(w, http.StatusConflict, "The record was modified concurrently. Retry the request.", nil)
-	case errors.Is(err, core.ErrConflict):
-		writeError(w, http.StatusConflict, "The resource was modified concurrently. Retry the request.", nil)
-	case errors.Is(err, core.ErrNotFound):
-		writeError(w, http.StatusNotFound, "The requested resource wasn't found.", nil)
-	case errors.Is(err, core.ErrAuth):
-		writeError(w, http.StatusBadRequest, "Failed to authenticate.", map[string]any{
-			"identity": fieldError("Failed to authenticate."),
-		})
-	default:
-		if state := requestLogStateFromContext(r.Context()); state != nil {
-			state.setError(sanitizeErrorForLog(err))
-		}
-		writeError(w, http.StatusInternalServerError, "Something went wrong while processing your request.", nil)
-	}
 }
 
 func decodeBody(r *http.Request) (map[string]any, error) {

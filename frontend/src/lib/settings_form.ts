@@ -14,6 +14,10 @@ export interface SettingsForm {
   cooldownSeconds: string
   rateLimitPerMinute: string
   maxChallengeAttempts: string
+  batchEnabled: boolean
+  batchMaxRequests: string
+  batchTimeout: string
+  batchMaxBodySize: string
 }
 
 export type SettingsFormErrors = Partial<Record<keyof SettingsForm, string>>
@@ -36,6 +40,9 @@ const NUMERIC_RULES: NumericRule[] = [
   { key: 'cooldownSeconds', label: 'Request cooldown', min: 1, max: 7 * 24 * 60 * 60 },
   { key: 'rateLimitPerMinute', label: 'Rate limit', min: 1, max: 100000 },
   { key: 'maxChallengeAttempts', label: 'Challenge attempts', min: 1, max: 100 },
+  { key: 'batchMaxRequests', label: 'Max batch requests', min: 1, max: 100 },
+  { key: 'batchTimeout', label: 'Batch timeout', min: 1, max: 600 },
+  { key: 'batchMaxBodySize', label: 'Batch body limit', min: 1, max: MAX_UPLOAD_BYTES },
 ]
 
 export const SETTINGS_FIELD_PATHS: Record<keyof SettingsForm, string> = {
@@ -51,6 +58,10 @@ export const SETTINGS_FIELD_PATHS: Record<keyof SettingsForm, string> = {
   cooldownSeconds: 'auth.cooldownSeconds',
   rateLimitPerMinute: 'auth.rateLimitPerMinute',
   maxChallengeAttempts: 'auth.maxChallengeAttempts',
+  batchEnabled: 'batch.enabled',
+  batchMaxRequests: 'batch.maxRequests',
+  batchTimeout: 'batch.timeout',
+  batchMaxBodySize: 'batch.maxBodySize',
 }
 
 export function settingsToForm(settings: Settings): SettingsForm {
@@ -67,6 +78,10 @@ export function settingsToForm(settings: Settings): SettingsForm {
     cooldownSeconds: String(settings.auth.cooldownSeconds),
     rateLimitPerMinute: String(settings.auth.rateLimitPerMinute),
     maxChallengeAttempts: String(settings.auth.maxChallengeAttempts),
+    batchEnabled: settings.batch.enabled,
+    batchMaxRequests: String(settings.batch.maxRequests),
+    batchTimeout: String(settings.batch.timeout),
+    batchMaxBodySize: String(settings.batch.maxBodySize),
   }
 }
 
@@ -176,6 +191,7 @@ export function buildSettingsPatch(original: Settings, form: SettingsForm): Sett
     ['appURL', form.appURL.trim()],
     ['allowCredentials', form.allowCredentials],
     ['logsEnabled', form.logsEnabled],
+    ['batchEnabled', form.batchEnabled],
   ]
   for (const rule of NUMERIC_RULES) {
     entries.push([rule.key, parseWholeNumber(String(form[rule.key]))])

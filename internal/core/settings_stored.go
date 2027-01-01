@@ -9,7 +9,7 @@ func applyStoredOverrides(defaults Settings, overrides map[string]any) Settings 
 	if len(overrides) == 0 {
 		return effective
 	}
-	for _, group := range []string{"meta", "cors", "limits", "logs", "auth"} {
+	for _, group := range []string{"meta", "cors", "limits", "logs", "auth", "batch"} {
 		raw, ok := overrides[group]
 		if !ok {
 			continue

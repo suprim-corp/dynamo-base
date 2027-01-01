@@ -41,6 +41,61 @@ defineProps<{
     </div>
   </section>
 
+  <section class="form-section" aria-labelledby="settings-batch">
+    <h2 id="settings-batch" class="section-heading">Batch requests</h2>
+    <p class="section-hint">
+      <code>/api/batch</code> stores all requests of a batch in one DynamoDB transaction, or none of
+      them. A transaction holds at most 100 write actions, so large batches are rejected.
+    </p>
+    <div class="option-checks">
+      <label class="option-check">
+        <input v-model="form.batchEnabled" type="checkbox" />
+        Enable batch requests
+      </label>
+    </div>
+    <div class="option-grid">
+      <div class="option-field">
+        <label for="set-batch-max">Max requests per batch</label>
+        <input
+          id="set-batch-max"
+          v-model="form.batchMaxRequests"
+          type="text"
+          inputmode="numeric"
+          :aria-invalid="Boolean(errors.batchMaxRequests)"
+        />
+        <p v-if="errors.batchMaxRequests" class="field-error" role="alert">
+          {{ errors.batchMaxRequests }}
+        </p>
+      </div>
+      <div class="option-field">
+        <label for="set-batch-timeout">Timeout (seconds)</label>
+        <input
+          id="set-batch-timeout"
+          v-model="form.batchTimeout"
+          type="text"
+          inputmode="numeric"
+          :aria-invalid="Boolean(errors.batchTimeout)"
+        />
+        <p v-if="errors.batchTimeout" class="field-error" role="alert">
+          {{ errors.batchTimeout }}
+        </p>
+      </div>
+      <div class="option-field">
+        <label for="set-batch-body">Body limit (bytes)</label>
+        <input
+          id="set-batch-body"
+          v-model="form.batchMaxBodySize"
+          type="text"
+          inputmode="numeric"
+          :aria-invalid="Boolean(errors.batchMaxBodySize)"
+        />
+        <p v-if="errors.batchMaxBodySize" class="field-error" role="alert">
+          {{ errors.batchMaxBodySize }}
+        </p>
+      </div>
+    </div>
+  </section>
+
   <section class="form-section" aria-labelledby="settings-logs">
     <h2 id="settings-logs" class="section-heading">Logs</h2>
     <p class="section-hint">Structured operational logs stored in DynamoDB with a TTL.</p>

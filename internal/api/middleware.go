@@ -7,6 +7,8 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+
+	"github.com/suprim-corp/dynamo-base/internal/core"
 )
 
 var (
@@ -73,6 +75,10 @@ func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 		if multipartUpload {
 			limit = cfg.MaxUploadBodyBytes
 		}
+		if isBatchRequest(r) {
+			limit = s.batchBodyLimit(r.Context())
+			multipartUpload = true
+		}
 		if r.ContentLength > limit {
 			writeError(w, http.StatusRequestEntityTooLarge, "Request body is too large.", nil)
 			return
@@ -103,6 +109,21 @@ func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isBatchRequest(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == "/api/batch"
+}
+
+// batchBodyLimit returns the batch settings body limit, falling back to the
+// default when settings cannot be read.
+func (s *Server) batchBodyLimit(ctx context.Context) int64 {
+	if s.app != nil {
+		if settings, err := s.app.GetSettings(ctx); err == nil {
+			return settings.Batch.MaxBodySize
+		}
+	}
+	return core.DefaultBatchMaxBodySize
 }
 
 func isRecordUploadRequest(r *http.Request) bool {
