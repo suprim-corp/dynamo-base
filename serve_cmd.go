@@ -19,6 +19,7 @@ import (
 	"github.com/suprim-corp/dynamo-base/internal/adminui"
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/jshooks"
 	"github.com/suprim-corp/dynamo-base/internal/mailer"
 	"github.com/suprim-corp/dynamo-base/internal/realtime"
 )
@@ -48,6 +49,19 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
+	hooksDir, hooksTimeout, err := loadHooksConfig()
+	if err != nil {
+		return err
+	}
+	if hooksDir != "" {
+		engine, err := jshooks.Load(jshooks.Config{Dir: hooksDir, Timeout: hooksTimeout})
+		if err != nil {
+			return fmt.Errorf("initialize javascript hooks: %w", err)
+		}
+		if err := jshooks.Bind(app, engine); err != nil {
+			return fmt.Errorf("bind javascript hooks: %w", err)
+		}
+	}
 	logsEnabled, logRetentionDays, err := loadLogDefaults()
 	if err != nil {
 		return err

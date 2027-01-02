@@ -120,6 +120,18 @@ func loadLogDefaults() (bool, int, error) {
 	return enabled, retention, nil
 }
 
+func loadHooksConfig() (string, time.Duration, error) {
+	dir := strings.TrimSpace(os.Getenv("DYNAMO_BASE_HOOKS_DIR"))
+	timeout := 1000
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_HOOK_TIMEOUT_MS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 5000 {
+			return "", 0, fmt.Errorf("invalid DYNAMO_BASE_HOOK_TIMEOUT_MS %q: must be between 1 and 5000", raw)
+		}
+		timeout = parsed
+	}
+	return dir, time.Duration(timeout) * time.Millisecond, nil
+}
 func loadTOTPKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))
 	if raw == "" {
