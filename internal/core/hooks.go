@@ -3,8 +3,9 @@ package core
 import (
 	"context"
 	"log"
-	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // SetHooks replaces the app's registry with a registration snapshot.
@@ -61,6 +62,7 @@ func (a *App) runPreHooks(ctx context.Context, op RecordOperation, col, rec, pre
 		if hook.Phase != HookPre {
 			continue
 		}
+		original := deepCloneMap(rec)
 		event := &HookContext{Record: redactRecord(col, rec), Previous: redactRecord(col, previous), Actor: cloneActor(actor, col), Collection: redactCollection(col), Operation: op}
 		callCtx, cancel := context.WithTimeout(ctxWithHookGuard(ctx), 5*time.Second)
 		err := callHook(callCtx, hook.Callback, event)
@@ -69,7 +71,7 @@ func (a *App) runPreHooks(ctx context.Context, op RecordOperation, col, rec, pre
 			return nil, err
 		}
 		rec = mergeHookRecord(col, rec, event.Record)
-		validated, err := validateHookRecord(col, rec)
+		validated, err := validateHookRecordWithOriginal(col, rec, original)
 		if err != nil {
 			return nil, err
 		}
@@ -92,10 +94,15 @@ func hookPasswordHash(value any) bool {
 	if !ok {
 		return false
 	}
-	return strings.HasPrefix(s, "$2a$") || strings.HasPrefix(s, "$2b$") || strings.HasPrefix(s, "$2y$")
+	_, err := bcrypt.Cost([]byte(s))
+	return err == nil
 }
 
 func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
+	return validateHookRecordWithOriginal(col, rec, nil)
+}
+
+func validateHookRecordWithOriginal(col, rec, original map[string]any) (map[string]any, error) {
 	if rec == nil {
 		return nil, &ValidationError{Fields: map[string]string{"record": "Invalid record."}}
 	}
@@ -117,7 +124,7 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 		switch key {
 		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
-			if hookFieldType(col, key) == "password" && hookPasswordHash(value) {
+			if hookFieldType(col, key) == "password" && ((original != nil && value == original[key]) || (original == nil && hookPasswordHash(value))) {
 				continue
 			}
 			body[key] = value

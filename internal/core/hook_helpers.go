@@ -29,7 +29,11 @@ func cloneActor(actor *Actor, col map[string]any) *Actor {
 	if actor == nil {
 		return nil
 	}
-	return &Actor{Record: redactRecord(col, actor.Record), Collection: redactCollection(actor.Collection), IsSuperuser: actor.IsSuperuser}
+	authorityCol := actor.Collection
+	if _, ok := authorityCol["fields"]; !ok {
+		authorityCol = col
+	}
+	return &Actor{Record: redactRecord(authorityCol, actor.Record), Collection: redactCollection(actor.Collection), IsSuperuser: actor.IsSuperuser}
 }
 
 func redactCollection(col map[string]any) map[string]any {
