@@ -77,10 +77,14 @@ func TestInvokeRejectsSparseArraysAndExoticObjects(t *testing.T) {
 	}{
 		{"sparse array", "event.value = new Array(2); event.value[1] = 1;", "array index 0"},
 		{"map", "event.value = new Map();", "not JSON"},
+		{"spoofed map", "event.value = new Map(); Object.setPrototypeOf(event.value, Object.prototype);", "not JSON"},
 		{"set", "event.value = new Set();", "not JSON"},
+		{"spoofed set", "event.value = new Set(); Object.setPrototypeOf(event.value, Object.prototype);", "not JSON"},
 		{"weak map", "event.value = new WeakMap();", "not JSON"},
 		{"promise", "event.value = Promise.resolve(1);", "not JSON"},
+		{"spoofed promise", "event.value = Promise.resolve(1); Object.setPrototypeOf(event.value, Object.prototype);", "not JSON"},
 		{"typed array", "event.value = new Uint8Array(1);", "not JSON"},
+		{"spoofed typed array", "event.value = new Uint8Array(1); Object.setPrototypeOf(event.value, Object.prototype);", "not JSON"},
 		{"class instance", "class Thing {}; event.value = new Thing();", "not JSON"},
 	}
 	for _, tc := range cases {

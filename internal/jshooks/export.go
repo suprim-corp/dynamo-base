@@ -93,6 +93,9 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 			if prototype != nil && prototype != state.objectPrototype {
 				return nil, fmt.Errorf("object with non-plain prototype is not JSON")
 			}
+			if _, ok := object.Export().(map[string]any); !ok {
+				return nil, fmt.Errorf("object object is not JSON")
+			}
 			result := make(map[string]any)
 			for _, key := range object.Keys() {
 				item, err := exportJSONValue(object.Get(key), depth+1, state)
