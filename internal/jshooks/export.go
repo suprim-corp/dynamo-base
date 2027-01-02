@@ -18,11 +18,8 @@ const (
 // exportJSONMap validates and detaches a JavaScript object without invoking
 // Goja's general-purpose exporter. That exporter follows arbitrary object
 // implementations and can recurse indefinitely on cycles.
-func exportJSONMap(value goja.Value) (map[string]any, error) {
-	state := &exportState{active: make(map[*goja.Object]bool)}
-	if object, ok := value.(*goja.Object); ok {
-		state.objectPrototype = object.Prototype()
-	}
+func exportJSONMap(value goja.Value, objectPrototype *goja.Object) (map[string]any, error) {
+	state := &exportState{active: make(map[*goja.Object]bool), objectPrototype: objectPrototype}
 	out, err := exportJSONValue(value, 0, state)
 	if err != nil {
 		return nil, err
@@ -93,7 +90,7 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 			if prototype != nil && prototype != state.objectPrototype {
 				return nil, fmt.Errorf("object with non-plain prototype is not JSON")
 			}
-			if _, ok := object.Export().(map[string]any); !ok {
+			if object.ExportType() != reflect.TypeOf(map[string]any{}) {
 				return nil, fmt.Errorf("object object is not JSON")
 			}
 			result := make(map[string]any)
@@ -128,20 +125,4 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 		}
 		return nil, fmt.Errorf("%T is not JSON", exported)
 	}
-}
-
-func isObjectPrototype(object *goja.Object) bool {
-	if object.ClassName() != "Object" || object.Prototype() == nil {
-		return false
-	}
-	own := make(map[string]struct{}, len(object.GetOwnPropertyNames()))
-	for _, key := range object.GetOwnPropertyNames() {
-		own[key] = struct{}{}
-	}
-	for _, key := range []string{"constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString"} {
-		if _, ok := own[key]; !ok {
-			return false
-		}
-	}
-	return len(object.GetOwnPropertyNames()) == 12
 }

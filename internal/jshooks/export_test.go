@@ -6,6 +6,60 @@ import (
 	"testing"
 )
 
+func TestInvokeAcceptsNestedPlainObjectAfterEventPrototypeMutation(t *testing.T) {
+	dir := t.TempDir()
+	writeHook(t, dir, "prototype.pb.js", `onRecordPre(function(event) {
+		Object.setPrototypeOf(event, null);
+		event.nested = {value: 1};
+	});`)
+	e, err := Load(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.InvokeEvent(context.Background(), RecordPre, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["nested"].(map[string]any)["value"] != int64(1) {
+		t.Fatalf("nested value = %#v", got["nested"])
+	}
+}
+
+func TestInvokeReadsGetterOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeHook(t, dir, "getter.pb.js", `onRecordPre(function(event) {
+		var reads = 0;
+		Object.defineProperty(event, "value", {enumerable: true, get: function() {
+			reads++;
+			if (reads > 1) throw Error("getter called repeatedly");
+			return 7;
+		}});
+	});`)
+	e, err := Load(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.InvokeEvent(context.Background(), RecordPre, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["value"] != int64(7) {
+		t.Fatalf("value = %#v", got["value"])
+	}
+}
+
+func TestInvokeRejectsProxy(t *testing.T) {
+	dir := t.TempDir()
+	writeHook(t, dir, "proxy.pb.js", `onRecordPre(function(event) { event.value = new Proxy({}, {}); });`)
+	e, err := Load(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.InvokeEvent(context.Background(), RecordPre, map[string]any{}); err == nil || !strings.Contains(err.Error(), "not JSON") {
+		t.Fatalf("proxy error = %v", err)
+	}
+}
+
 func TestInvokeRejectsCyclicEvent(t *testing.T) {
 	dir := t.TempDir()
 	writeHook(t, dir, "cycle.pb.js", `onRecordPre(function(event) { event.self = event; });`)

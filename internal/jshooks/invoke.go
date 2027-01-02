@@ -46,6 +46,7 @@ func (e *Engine) InvokeEvent(ctx context.Context, kind HookKind, payload map[str
 func (e *Engine) invoke(ctx context.Context, kind HookKind, payload map[string]any) (err error) {
 	vm := goja.New()
 	vm.SetMaxCallStackSize(e.cfg.MaxStack)
+	objectPrototype := vm.Get("Object").ToObject(vm).Get("prototype").ToObject(vm)
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("javascript hook panic: %v", r)
@@ -87,7 +88,7 @@ func (e *Engine) invoke(ctx context.Context, kind HookKind, payload map[string]a
 			}
 		}
 	}
-	event, err := exportJSONMap(eventValue)
+	event, err := exportJSONMap(eventValue, objectPrototype)
 	if err != nil {
 		return fmt.Errorf("javascript %s hook export: %w", kind, err)
 	}
