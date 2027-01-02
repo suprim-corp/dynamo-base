@@ -102,6 +102,7 @@ func (a *App) executeValidCascadePlan(ctx context.Context, cols []map[string]any
 				continue
 			}
 			a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
+			a.postDeleteHook(ctx, cols[planned.colIdx], deleted, nil)
 			if collectionIsAuth(cols[planned.colIdx]) {
 				a.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
 			}
@@ -126,6 +127,7 @@ func (a *App) deleteCascadeRoots(ctx context.Context, cols []map[string]any, lev
 			continue
 		}
 		a.deleteRecordFiles(ctx, cols[planned.colIdx], deleted)
+		a.postDeleteHook(ctx, cols[planned.colIdx], deleted, nil)
 		if collectionIsAuth(cols[planned.colIdx]) {
 			a.syncAuthRecord(cols[planned.colIdx], "delete", deleted)
 		}

@@ -97,6 +97,10 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 				return ErrNotFound
 			}
 		}
+		_, err = a.runPreHooks(ctx, RecordDelete, col, existing, existing, actor)
+		if err != nil {
+			return err
+		}
 
 		err = a.st.DeleteRecordIfRev(ctx, collectionID(col), id, existing, recordIndexState(col), rev)
 		if errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries {
@@ -122,7 +126,22 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			if cascadeErr := a.cascadeRelationDeletes(ctx, col, id, map[string]bool{}); cascadeErr != nil {
 				return cascadeErr
 			}
+			a.postDeleteHook(ctx, col, existing, actor)
 		}
 		return err
 	}
+}
+
+func (a *App) postDeleteHook(ctx context.Context, col, rec map[string]any, actor *Actor) {
+	if a.batch != nil {
+		hookApp := a.batch.hookApp()
+		if hookApp == nil {
+			hookApp = a
+		}
+		a.batch.onCommit(func(commitCtx context.Context) {
+			hookApp.runPostHooks(commitCtx, RecordDelete, col, rec, rec, actor)
+		})
+		return
+	}
+	a.runPostHooks(ctx, RecordDelete, col, rec, rec, actor)
 }
