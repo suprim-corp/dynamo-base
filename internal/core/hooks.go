@@ -99,6 +99,9 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 		switch key {
 		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
+			if key == "password" && collectionIsAuth(col) {
+				continue
+			}
 			body[key] = value
 		}
 	}
@@ -112,6 +115,9 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	}
 	for _, key := range []string{"id", "created", "collectionId", "collectionName"} {
 		validated[key] = rec[key]
+	}
+	if collectionIsAuth(col) {
+		validated["password"] = rec["password"]
 	}
 	if collectionIsAuth(col) && strVal(rec, "email") == strVal(validated, "email") {
 		validated["verified"], validated["tokenKey"], validated["emailVisibility"] = rec["verified"], rec["tokenKey"], rec["emailVisibility"]
