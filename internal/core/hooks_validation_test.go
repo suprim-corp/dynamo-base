@@ -6,6 +6,15 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func hookPasswordHash(value any) bool {
+	s, ok := value.(string)
+	if !ok {
+		return false
+	}
+	_, err := bcrypt.Cost([]byte(s))
+	return err == nil
+}
+
 func TestValidateHookRecordPreservesPasswordFieldHash(t *testing.T) {
 	col := map[string]any{"fields": []any{map[string]any{"name": "secret", "type": "password"}}}
 	hash, err := bcrypt.GenerateFromPassword([]byte("already-hashed"), bcrypt.MinCost)
@@ -13,7 +22,7 @@ func TestValidateHookRecordPreservesPasswordFieldHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := map[string]any{"id": "x", "secret": string(hash)}
-	validated, err := validateHookRecord(col, rec)
+	validated, err := validateHookRecordWithOriginal(col, rec, map[string]any{"id": "x", "secret": rec["secret"]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +34,7 @@ func TestValidateHookRecordPreservesPasswordFieldHash(t *testing.T) {
 func TestValidateHookRecordHashesPlaintextPassword(t *testing.T) {
 	col := map[string]any{"fields": []any{map[string]any{"name": "renamed", "type": "password", "min": 8}}}
 	rec := map[string]any{"id": "x", "renamed": "plaintext-password"}
-	validated, err := validateHookRecord(col, rec)
+	validated, err := validateHookRecordWithOriginal(col, rec, map[string]any{"id": "x", "renamed": "old-hash"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +53,7 @@ func TestRedactRecordUsesSchemaPasswordNames(t *testing.T) {
 
 func TestValidateHookRecordLeavesAbsentPasswordAbsent(t *testing.T) {
 	col := map[string]any{"fields": []any{map[string]any{"name": "secret", "type": "password"}}}
-	validated, err := validateHookRecord(col, map[string]any{"id": "x"})
+	validated, err := validateHookRecordWithOriginal(col, map[string]any{"id": "x"}, map[string]any{"id": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +95,26 @@ func TestValidateHookRecordHashesPlaintextWithBcryptPrefix(t *testing.T) {
 	}
 	if validated["secret"] == plain || !hookPasswordHash(validated["secret"]) {
 		t.Fatalf("plaintext bcrypt-looking password was not hashed: %v", validated["secret"])
+	}
+}
+
+func TestRedactRecordKeepsLegitimateSecretNamedSchemaFields(t *testing.T) {
+	col := map[string]any{"fields": []any{
+		map[string]any{"name": "tokenCount", "type": "number"},
+		map[string]any{"name": "key", "type": "text"},
+		map[string]any{"name": "secretQuestion", "type": "text"},
+		map[string]any{"name": "credentialId", "type": "text"},
+		map[string]any{"name": "tokenKey", "type": "text"},
+	}}
+	redacted := redactRecord(col, map[string]any{
+		"tokenCount": 3, "key": "visible", "secretQuestion": "pet", "credentialId": "cred", "tokenKey": "server-secret",
+	})
+	for _, key := range []string{"tokenCount", "key", "secretQuestion", "credentialId"} {
+		if _, ok := redacted[key]; !ok {
+			t.Fatalf("known schema field %q was redacted: %v", key, redacted)
+		}
+	}
+	if _, ok := redacted["tokenKey"]; ok {
+		t.Fatal("explicit server secret tokenKey leaked")
 	}
 }

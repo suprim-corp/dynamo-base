@@ -4,17 +4,28 @@ import "strings"
 
 func redactRecord(col map[string]any, rec map[string]any) map[string]any {
 	out := deepCloneMap(rec)
+	known := make(map[string]struct{}, len(collectionFields(col)))
 	for _, field := range collectionFields(col) {
-		if field.Type == "password" || likelySecretField(field.Name) {
+		known[field.Name] = struct{}{}
+		if field.Type == "password" || explicitServerSecretField(field.Name) {
 			delete(out, field.Name)
 		}
 	}
 	for key := range out {
-		if likelySecretField(key) {
+		if _, ok := known[key]; !ok && likelySecretField(key) {
 			delete(out, key)
 		}
 	}
 	return out
+}
+
+func explicitServerSecretField(name string) bool {
+	switch name {
+	case "password", "tokenKey":
+		return true
+	default:
+		return false
+	}
 }
 
 func likelySecretField(name string) bool {

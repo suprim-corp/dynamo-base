@@ -4,8 +4,6 @@ import (
 	"context"
 	"log"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // SetHooks replaces the app's registry with a registration snapshot.
@@ -89,19 +87,6 @@ func hookFieldType(col map[string]any, name string) string {
 	return ""
 }
 
-func hookPasswordHash(value any) bool {
-	s, ok := value.(string)
-	if !ok {
-		return false
-	}
-	_, err := bcrypt.Cost([]byte(s))
-	return err == nil
-}
-
-func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
-	return validateHookRecordWithOriginal(col, rec, nil)
-}
-
 func validateHookRecordWithOriginal(col, rec, original map[string]any) (map[string]any, error) {
 	if rec == nil {
 		return nil, &ValidationError{Fields: map[string]string{"record": "Invalid record."}}
@@ -124,7 +109,7 @@ func validateHookRecordWithOriginal(col, rec, original map[string]any) (map[stri
 		switch key {
 		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
-			if hookFieldType(col, key) == "password" && ((original != nil && value == original[key]) || (original == nil && hookPasswordHash(value))) {
+			if hookFieldType(col, key) == "password" && value == original[key] {
 				continue
 			}
 			body[key] = value
