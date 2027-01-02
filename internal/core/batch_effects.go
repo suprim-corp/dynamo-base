@@ -13,8 +13,15 @@ import (
 type batchEffects struct {
 	uploaded    []string
 	afterCommit []func(context.Context)
+	outerApp    *App
 }
 
+func (e *batchEffects) hookApp() *App {
+	if e != nil && e.outerApp != nil {
+		return e.outerApp
+	}
+	return nil
+}
 func (e *batchEffects) onCommit(fn func(context.Context)) {
 	e.afterCommit = append(e.afterCommit, fn)
 }

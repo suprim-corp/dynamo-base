@@ -40,6 +40,13 @@ func (a *App) createRecord(ctx context.Context, col map[string]any, body map[str
 			return nil, err
 		}
 
+		rec, err = a.runPreHooks(ctx, RecordCreate, col, rec, nil, actor)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.validateRecordForWrite(ctx, col, rec, ""); err != nil {
+			return nil, err
+		}
 		ok, err := ruleAllows(rule, actor.IsSuper(), a.ruleContext(ctx, col, rec, actor, body, ruleString(rule)))
 		if err != nil {
 			return nil, err
@@ -54,6 +61,15 @@ func (a *App) createRecord(ctx context.Context, col map[string]any, body map[str
 		}
 		err = a.st.CreateRecord(ctx, collectionID(col), rec, recordIndexState(col))
 		if err == nil {
+			if a.batch != nil {
+				hookApp := a.batch.hookApp()
+				if hookApp == nil {
+					hookApp = a
+				}
+				a.batch.onCommit(func(commitCtx context.Context) { hookApp.runPostHooks(commitCtx, RecordCreate, col, rec, nil, actor) })
+			} else {
+				a.runPostHooks(ctx, RecordCreate, col, rec, nil, actor)
+			}
 			return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 		}
 		a.deleteObjectKeys(ctx, uploaded)
@@ -107,6 +123,13 @@ func (a *App) updateRecord(ctx context.Context, col map[string]any, id string, b
 		if err := a.validateRecordForWrite(ctx, col, rec, id); err != nil {
 			return nil, err
 		}
+		rec, err = a.runPreHooks(ctx, RecordUpdate, col, rec, existing, actor)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.validateRecordForWrite(ctx, col, rec, id); err != nil {
+			return nil, err
+		}
 
 		uploaded, err := a.uploadPreparedFiles(ctx, collectionID(col), id, prepared.Pending)
 		if err != nil {
@@ -140,6 +163,17 @@ func (a *App) updateRecord(ctx context.Context, col map[string]any, id string, b
 				a.revokeEphemeralAuthTokens(ctx, col, id)
 			}
 			a.syncAuthRecord(col, "update", rec)
+		}
+		if a.batch != nil {
+			hookApp := a.batch.hookApp()
+			if hookApp == nil {
+				hookApp = a
+			}
+			a.batch.onCommit(func(commitCtx context.Context) {
+				hookApp.runPostHooks(commitCtx, RecordUpdate, col, rec, existing, actor)
+			})
+		} else {
+			a.runPostHooks(ctx, RecordUpdate, col, rec, existing, actor)
 		}
 		return a.presentRecordWithExpand(ctx, col, rec, actor, false, q)
 	}

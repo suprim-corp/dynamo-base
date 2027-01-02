@@ -97,6 +97,10 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 				return ErrNotFound
 			}
 		}
+		existing, err = a.runPreHooks(ctx, RecordDelete, col, existing, existing, actor)
+		if err != nil {
+			return err
+		}
 
 		err = a.st.DeleteRecordIfRev(ctx, collectionID(col), id, existing, recordIndexState(col), rev)
 		if errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries {
@@ -114,6 +118,17 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 		}
 		if err == nil {
 			a.deleteRecordFiles(ctx, col, existing)
+			if a.batch != nil {
+				hookApp := a.batch.hookApp()
+				if hookApp == nil {
+					hookApp = a
+				}
+				a.batch.onCommit(func(commitCtx context.Context) {
+					hookApp.runPostHooks(commitCtx, RecordDelete, col, existing, existing, actor)
+				})
+			} else {
+				a.runPostHooks(ctx, RecordDelete, col, existing, existing, actor)
+			}
 			a.deleteAuthTokensForRecord(ctx, col, strVal(existing, "id"))
 			_ = a.st.DeleteOAuth2LinksForRecord(ctx, collectionID(col), strVal(existing, "id"))
 			if collectionIsAuth(col) {
