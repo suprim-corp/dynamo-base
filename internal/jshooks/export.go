@@ -8,14 +8,19 @@ import (
 	"github.com/dop251/goja"
 )
 
-const maxExportDepth = 128
+const (
+	maxExportDepth = 128
+	// This is a per-export limit. It counts containers and scalar values, so a
+	// large array is accepted only when its complete contents fit the budget.
+	maxExportNodes = 100000
+)
 
 // exportJSONMap validates and detaches a JavaScript object without invoking
 // Goja's general-purpose exporter. That exporter follows arbitrary object
 // implementations and can recurse indefinitely on cycles.
 func exportJSONMap(value goja.Value) (map[string]any, error) {
-	visited := make(map[*goja.Object]bool)
-	out, err := exportJSONValue(value, 0, visited)
+	state := &exportState{visited: make(map[*goja.Object]bool)}
+	out, err := exportJSONValue(value, 0, state)
 	if err != nil {
 		return nil, err
 	}
@@ -26,10 +31,19 @@ func exportJSONMap(value goja.Value) (map[string]any, error) {
 	return result, nil
 }
 
-func exportJSONValue(value goja.Value, depth int, visited map[*goja.Object]bool) (any, error) {
+type exportState struct {
+	visited map[*goja.Object]bool
+	nodes   int
+}
+
+func exportJSONValue(value goja.Value, depth int, state *exportState) (any, error) {
 	if depth > maxExportDepth {
 		return nil, fmt.Errorf("value exceeds maximum depth of %d", maxExportDepth)
 	}
+	if state.nodes >= maxExportNodes {
+		return nil, fmt.Errorf("value exceeds maximum node count of %d", maxExportNodes)
+	}
+	state.nodes++
 	if goja.IsNull(value) {
 		return nil, nil
 	}
@@ -40,21 +54,24 @@ func exportJSONValue(value goja.Value, depth int, visited map[*goja.Object]bool)
 		return nil, fmt.Errorf("symbol is not JSON")
 	}
 	if object, ok := value.(*goja.Object); ok {
-		if visited[object] {
-			return nil, fmt.Errorf("cyclic value")
+		if state.visited[object] {
+			return nil, fmt.Errorf("cyclic or shared value")
 		}
-		visited[object] = true
-		defer delete(visited, object)
+		// Keep objects in this set for the whole export. Besides cycles, this
+		// rejects shared-reference DAGs instead of traversing them repeatedly.
+		state.visited[object] = true
 		switch object.ClassName() {
 		case "Array":
-			lengthValue := object.Get("length")
-			length := lengthValue.ToInteger()
-			if length < 0 || length > int64(maxExportDepth*maxExportDepth) {
-				return nil, fmt.Errorf("array length is invalid: %d", length)
+			length := object.Get("length").ToInteger()
+			if length < 0 || length > int64(maxExportNodes-state.nodes) {
+				return nil, fmt.Errorf("array length exceeds maximum node count of %d", maxExportNodes)
 			}
 			items := make([]any, length)
 			for i := int64(0); i < length; i++ {
-				item, err := exportJSONValue(object.GetIdx(i), depth+1, visited)
+				if !hasOwnArrayIndex(object, i) {
+					return nil, fmt.Errorf("array index %d is undefined", i)
+				}
+				item, err := exportJSONValue(object.GetIdx(i), depth+1, state)
 				if err != nil {
 					return nil, err
 				}
@@ -62,9 +79,15 @@ func exportJSONValue(value goja.Value, depth int, visited map[*goja.Object]bool)
 			}
 			return items, nil
 		case "Object":
+			prototype := object.Prototype()
+			// Ordinary objects either inherit Object.prototype or have a null
+			// prototype. This excludes class instances and exotic containers.
+			if prototype != nil && (prototype.ClassName() != "Object" || prototype.Prototype() != nil) {
+				return nil, fmt.Errorf("object with non-plain prototype is not JSON")
+			}
 			result := make(map[string]any)
 			for _, key := range object.Keys() {
-				item, err := exportJSONValue(object.Get(key), depth+1, visited)
+				item, err := exportJSONValue(object.Get(key), depth+1, state)
 				if err != nil {
 					return nil, fmt.Errorf("property %q: %w", key, err)
 				}
@@ -93,4 +116,14 @@ func exportJSONValue(value goja.Value, depth int, visited map[*goja.Object]bool)
 		}
 		return nil, fmt.Errorf("%T is not JSON", exported)
 	}
+}
+
+func hasOwnArrayIndex(object *goja.Object, index int64) bool {
+	want := fmt.Sprintf("%d", index)
+	for _, key := range object.GetOwnPropertyNames() {
+		if key == want {
+			return true
+		}
+	}
+	return false
 }
