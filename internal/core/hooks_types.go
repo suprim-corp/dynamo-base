@@ -27,7 +27,6 @@ type HookContext struct {
 	Actor      *Actor
 	Collection map[string]any
 	Operation  RecordOperation
-	App        *App
 }
 type RecordHook func(context.Context, *HookContext) error
 type HookID uint64
