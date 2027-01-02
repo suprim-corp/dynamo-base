@@ -22,25 +22,25 @@ type Config struct {
 	MaxStack int
 }
 
-// ConfigFromEnv reads the JS hook settings. Empty values use defaults.
-func ConfigFromEnv() Config {
-	dir := os.Getenv("DYNAMO_BASE_JS_HOOKS_DIR")
-	if dir == "" {
-		dir = os.Getenv("DYNAMO_BASE_HOOKS_DIR")
-	}
-	timeout := DefaultTimeout
-	if raw := os.Getenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			timeout = time.Duration(n) * time.Millisecond
+// ConfigFromEnv reads the JS hook settings using the canonical DYNAMO_BASE_JS_HOOKS_* names.
+// Empty values use defaults. Invalid values return an error instead of being silently clamped.
+func ConfigFromEnv() (Config, error) {
+	cfg := Config{Dir: strings.TrimSpace(os.Getenv("DYNAMO_BASE_JS_HOOKS_DIR")), Timeout: DefaultTimeout, MaxStack: DefaultMaxStack}
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < int(MinTimeout/time.Millisecond) || n > int(MaxTimeout/time.Millisecond) {
+			return Config{}, fmt.Errorf("invalid DYNAMO_BASE_JS_HOOKS_TIMEOUT %q: must be between %d and %d milliseconds", raw, MinTimeout/time.Millisecond, MaxTimeout/time.Millisecond)
 		}
+		cfg.Timeout = time.Duration(n) * time.Millisecond
 	}
-	stack := DefaultMaxStack
-	if raw := os.Getenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			stack = n
+	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return Config{}, fmt.Errorf("invalid DYNAMO_BASE_JS_HOOKS_MAX_STACK %q: must be a positive integer", raw)
 		}
+		cfg.MaxStack = n
 	}
-	return (Config{Dir: dir, Timeout: timeout, MaxStack: stack}).Normalize()
+	return cfg, nil
 }
 
 // Normalize applies safe bounds and canonicalizes the script directory.

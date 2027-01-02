@@ -32,15 +32,17 @@ app.RegisterHook(core.RecordCreate, core.HookPre, func(ctx context.Context, even
 
 ## JavaScript hooks
 
-Set `DYNAMO_BASE_HOOKS_DIR` to a directory containing direct, regular `*.pb.js`
+Set `DYNAMO_BASE_JS_HOOKS_DIR` to a directory containing direct, regular `*.pb.js`
 files. DynamoBase ignores nested files, symlinks and other extensions, then loads
 files in lexical order. At most 100 scripts are loaded and each script is capped
 at 1 MiB. Scripts compile in strict mode before the server starts; a compile or
 load error prevents startup.
 
-Set `DYNAMO_BASE_HOOK_TIMEOUT_MS` to bound each JavaScript invocation. The
-allowed range is 1-5000 milliseconds and the default is 1000 milliseconds. Each
-invocation gets a new Goja runtime. Scripts receive only detached, redacted
+Set `DYNAMO_BASE_JS_HOOKS_TIMEOUT` to bound each JavaScript invocation. The value
+is an integer in milliseconds from 1 to 30000, and the default is 1000
+milliseconds. Set `DYNAMO_BASE_JS_HOOKS_MAX_STACK` to a positive integer to
+limit the Goja call stack; the default is 1024. Invalid values fail startup.
+Each invocation gets a new Goja runtime. Scripts receive only detached, redacted
 payloads and cannot access the filesystem, network, store or `App`. A timeout or
 context cancellation interrupts JavaScript bytecode. This is best effort:
 Goja built-ins executing native Go code are not forcibly preempted, so hooks must

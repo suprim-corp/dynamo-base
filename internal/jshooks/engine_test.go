@@ -71,6 +71,35 @@ func TestLoadLimits(t *testing.T) {
 	}
 }
 
+func TestLoadExposesAllRegistrationGlobalsDuringEvaluation(t *testing.T) {
+	dir := t.TempDir()
+	writeHook(t, dir, "globals.pb.js", `
+		if (typeof onRecordPre !== "function" || typeof on_record_pre !== "function" ||
+			typeof onRecordPost !== "function" || typeof on_record_post !== "function" ||
+			typeof onAuthPost !== "function" || typeof on_auth_post !== "function" ||
+			typeof onStartup !== "function" || typeof on_startup !== "function") {
+			throw Error("missing registration global")
+		}
+		onRecordPre(function() { throw Error("callback ran") })
+	`)
+	e, err := Load(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{}
+	if err := e.Invoke(context.Background(), RecordPre, payload); err == nil || !strings.Contains(err.Error(), "callback ran") {
+		t.Fatalf("callback registered during evaluation = %v", err)
+	}
+}
+
+func TestLoadRejectsTopLevelExecutionError(t *testing.T) {
+	dir := t.TempDir()
+	writeHook(t, dir, "runtime-error.pb.js", `throw Error("top-level failure")`)
+	if _, err := Load(Config{Dir: dir}); err == nil || !strings.Contains(err.Error(), "top-level failure") {
+		t.Fatalf("top-level execution error = %v", err)
+	}
+}
+
 func TestInvokeTimeoutAndCancel(t *testing.T) {
 	dir := t.TempDir()
 	writeHook(t, dir, "loop.pb.js", "onRecordPre(function() { for (;;) {} })")

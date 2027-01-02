@@ -56,6 +56,47 @@ func TestBindRecordPreCancellation(t *testing.T) {
 	}
 }
 
+func TestBindRecordPrePropagatesNestedArrayMutationsAndDeletedKeys(t *testing.T) {
+	dir := t.TempDir()
+	script := `"use strict"; onRecordPre(function(event) {
+		event.record.items[0].name = "changed";
+		event.record.items.push({name: "added"});
+		delete event.record.removeMe;
+	});`
+	if err := os.WriteFile(dir+"/01.pb.js", []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := Load(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := core.New(nil)
+	if err := Bind(app, engine); err != nil {
+		t.Fatal(err)
+	}
+	original := map[string]any{
+		"items":    []any{map[string]any{"name": "before"}},
+		"removeMe": true,
+	}
+	event := &core.HookContext{Record: cloneMap(original), Operation: core.RecordCreate}
+	if err := app.Hooks().Snapshot(core.RecordCreate)[0].Callback(context.Background(), event); err != nil {
+		t.Fatal(err)
+	}
+	items, ok := event.Record["items"].([]any)
+	if !ok || len(items) != 2 {
+		t.Fatalf("items = %#v", event.Record["items"])
+	}
+	if items[0].(map[string]any)["name"] != "changed" || items[1].(map[string]any)["name"] != "added" {
+		t.Fatalf("nested items = %#v", items)
+	}
+	if _, ok := event.Record["removeMe"]; ok {
+		t.Fatalf("deleted key survived: %#v", event.Record)
+	}
+	if original["items"].([]any)[0].(map[string]any)["name"] != "before" {
+		t.Fatalf("input was mutated: %#v", original)
+	}
+}
+
 func TestBindRecordActorPayloadIsDetachedAndRedacted(t *testing.T) {
 	dir := t.TempDir()
 	script := `onRecordPre(function(event) {

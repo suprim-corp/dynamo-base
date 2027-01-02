@@ -103,20 +103,20 @@ func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 }
 
 func TestLoadHooksConfig(t *testing.T) {
-	t.Setenv("DYNAMO_BASE_HOOKS_DIR", "  /tmp/hooks  ")
-	t.Setenv("DYNAMO_BASE_HOOK_TIMEOUT_MS", "2500")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "  /tmp/hooks  ")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "2500")
 	dir, timeout, err := loadHooksConfig()
 	if err != nil || dir != "/tmp/hooks" || timeout != 2500*time.Millisecond {
 		t.Fatalf("configured hooks = %q %v %v", dir, timeout, err)
 	}
-	t.Setenv("DYNAMO_BASE_HOOKS_DIR", "")
-	t.Setenv("DYNAMO_BASE_HOOK_TIMEOUT_MS", "")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "")
 	dir, timeout, err = loadHooksConfig()
 	if err != nil || dir != "" || timeout != time.Second {
 		t.Fatalf("default hooks = %q %v %v", dir, timeout, err)
 	}
 	for _, raw := range []string{"0", "30001", "bad"} {
-		t.Setenv("DYNAMO_BASE_HOOK_TIMEOUT_MS", raw)
+		t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", raw)
 		if _, _, err := loadHooksConfig(); err == nil {
 			t.Fatalf("timeout %q should fail", raw)
 		}

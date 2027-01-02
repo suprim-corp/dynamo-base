@@ -9,6 +9,7 @@ import (
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/jshooks"
 )
 
 func loadAPIConfig() (api.Config, error) {
@@ -121,16 +122,11 @@ func loadLogDefaults() (bool, int, error) {
 }
 
 func loadHooksConfig() (string, time.Duration, error) {
-	dir := strings.TrimSpace(os.Getenv("DYNAMO_BASE_HOOKS_DIR"))
-	timeout := 1000
-	if raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_HOOK_TIMEOUT_MS")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > 5000 {
-			return "", 0, fmt.Errorf("invalid DYNAMO_BASE_HOOK_TIMEOUT_MS %q: must be between 1 and 5000", raw)
-		}
-		timeout = parsed
+	cfg, err := jshooks.ConfigFromEnv()
+	if err != nil {
+		return "", 0, err
 	}
-	return dir, time.Duration(timeout) * time.Millisecond, nil
+	return cfg.Dir, cfg.Timeout, nil
 }
 func loadTOTPKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))
