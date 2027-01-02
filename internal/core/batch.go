@@ -65,7 +65,7 @@ func (a *App) ExecuteBatch(ctx context.Context, reqs []BatchRequest, actor *Acto
 func (a *App) runBatchAttempt(ctx context.Context, reqs []BatchRequest, actor *Actor) ([]BatchResult, error) {
 	effects := &batchEffects{outerApp: a}
 	overlay := newBatchStore(a.st, effects)
-	run := &App{st: overlay, realtime: a.realtime, batch: effects, hooks: a.Hooks(), hooksMu: a.hooksMu}
+	run := &App{st: overlay, realtime: a.realtime, batch: effects, hooks: a.Hooks(), hooksMu: a.hooksMu, authHooks: a.AuthHooks(), authHooksMu: a.authHooksMu}
 	if a.blobs != nil {
 		run.blobs = &batchBlobs{Store: a.blobs, effects: effects}
 	}

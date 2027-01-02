@@ -66,7 +66,7 @@ func (a *App) completeAuth(ctx context.Context, col, rec map[string]any, method,
 		return "", nil, err
 	}
 	if !required {
-		token, err := a.issueToken(col, rec)
+		token, err := a.issueTokenForAuth(ctx, col, rec, AuthOperation(method))
 		if err != nil {
 			return "", nil, err
 		}
@@ -83,7 +83,7 @@ func (a *App) completeAuth(ctx context.Context, col, rec map[string]any, method,
 	if err := a.consumeMFAChallenge(ctx, col, rec, method, mfaID); err != nil {
 		return "", nil, err
 	}
-	token, err := a.issueToken(col, rec)
+	token, err := a.issueTokenForAuth(ctx, col, rec, AuthOperation(method))
 	if err != nil {
 		return "", nil, err
 	}

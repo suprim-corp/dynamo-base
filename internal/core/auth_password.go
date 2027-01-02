@@ -137,7 +137,7 @@ func (a *App) AuthRefresh(ctx context.Context, token string) (string, map[string
 		return "", nil, ErrAuth
 	}
 
-	newToken, err := a.issueToken(col, rec)
+	newToken, err := a.issueTokenForAuth(ctx, col, rec, AuthRefresh)
 	if err != nil {
 		return "", nil, err
 	}

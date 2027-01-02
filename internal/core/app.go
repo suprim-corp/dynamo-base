@@ -126,6 +126,13 @@ type App struct {
 	oauth2HTTPClient     *http.Client
 	hooks                *HookRegistry
 	hooksMu              *sync.RWMutex
+	authHooks            *AuthHookRegistry
+	authHooksMu          *sync.RWMutex
+	startupHooks         *StartupHookRegistry
+	startupHooksMu       *sync.RWMutex
+	startupConfig        map[string]any
+	startupOnce          sync.Once
+	startupErr           error
 
 	// batch is set on the per-attempt App copy used by ExecuteBatch; record
 	// side effects that must wait for the commit are queued on it.
@@ -146,6 +153,10 @@ func New(st store.Store) *App {
 		oauth2HTTPClient: &http.Client{Timeout: 10 * time.Second},
 		hooks:            NewHookRegistry(),
 		hooksMu:          &sync.RWMutex{},
+		authHooks:        NewAuthHookRegistry(),
+		authHooksMu:      &sync.RWMutex{},
+		startupHooks:     NewStartupHookRegistry(),
+		startupHooksMu:   &sync.RWMutex{},
 	}
 }
 

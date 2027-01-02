@@ -119,7 +119,7 @@ func (a *App) AuthWithTOTP(ctx context.Context, col map[string]any, mfaID, code,
 	if err := a.commitTOTPStep(ctx, cid, rid, verifiedSecret, step); err != nil {
 		return "", nil, err
 	}
-	token, err := a.issueToken(col, rec)
+	token, err := a.issueTokenForAuth(ctx, col, rec, AuthTOTP)
 	if err != nil {
 		return "", nil, err
 	}

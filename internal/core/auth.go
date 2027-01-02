@@ -25,6 +25,10 @@ func signingKey(col, rec map[string]any) string {
 // issueToken creates an HS256 JWT using the same signing key construction and
 // claims as PocketBase (tokenKey + collection authToken.secret).
 func (a *App) issueToken(col, rec map[string]any) (string, error) {
+	return a.issueTokenForAuth(context.Background(), col, rec, "")
+}
+
+func (a *App) issueTokenForAuth(ctx context.Context, col, rec map[string]any, op AuthOperation) (string, error) {
 	key := signingKey(col, rec)
 	if key == "" {
 		return "", ErrAuth
@@ -36,15 +40,18 @@ func (a *App) issueToken(col, rec map[string]any) (string, error) {
 	if duration <= 0 {
 		duration = defaultAuthTokenDuration
 	}
-
 	claims := jwt.MapClaims{
-		"type":         "auth",
-		"id":           strVal(rec, "id"),
-		"collectionId": collectionID(col),
-		"refreshable":  true,
-		"exp":          time.Now().Add(time.Duration(duration) * time.Second).Unix(),
+		"type": "auth", "id": strVal(rec, "id"), "collectionId": collectionID(col),
+		"refreshable": true, "exp": time.Now().Add(time.Duration(duration) * time.Second).Unix(),
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
+	if err != nil {
+		return "", err
+	}
+	if op != "" {
+		a.runAuthHooks(ctx, op, col, rec)
+	}
+	return token, nil
 }
 
 func parseUnverifiedClaims(tokenString string) (jwt.MapClaims, error) {
