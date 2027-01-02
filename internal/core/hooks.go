@@ -77,6 +77,15 @@ func (a *App) runPreHooks(ctx context.Context, op RecordOperation, col, rec, pre
 	return rec, nil
 }
 
+func hookFieldType(col map[string]any, name string) string {
+	for _, field := range collectionFields(col) {
+		if field.Name == name {
+			return field.Type
+		}
+	}
+	return ""
+}
+
 func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	if rec == nil {
 		return nil, &ValidationError{Fields: map[string]string{"record": "Invalid record."}}
@@ -99,7 +108,7 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 		switch key {
 		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
-			if key == "password" && collectionIsAuth(col) {
+			if key == "password" && hookFieldType(col, key) == "password" {
 				continue
 			}
 			body[key] = value
@@ -116,7 +125,7 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	for _, key := range []string{"id", "created", "collectionId", "collectionName"} {
 		validated[key] = rec[key]
 	}
-	if collectionIsAuth(col) {
+	if hookFieldType(col, "password") == "password" {
 		validated["password"] = rec["password"]
 	}
 	if collectionIsAuth(col) && strVal(rec, "email") == strVal(validated, "email") {
