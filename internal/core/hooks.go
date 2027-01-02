@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -60,7 +61,7 @@ func (a *App) runPreHooks(ctx context.Context, op RecordOperation, col, rec, pre
 		if hook.Phase != HookPre {
 			continue
 		}
-		event := &HookContext{Record: redactRecord(rec), Previous: redactRecord(previous), Actor: cloneActor(actor), Collection: redactCollection(col), Operation: op}
+		event := &HookContext{Record: redactRecord(col, rec), Previous: redactRecord(col, previous), Actor: cloneActor(actor, col), Collection: redactCollection(col), Operation: op}
 		callCtx, cancel := context.WithTimeout(ctxWithHookGuard(ctx), 5*time.Second)
 		err := callHook(callCtx, hook.Callback, event)
 		cancel()
@@ -86,6 +87,14 @@ func hookFieldType(col map[string]any, name string) string {
 	return ""
 }
 
+func hookPasswordHash(value any) bool {
+	s, ok := value.(string)
+	if !ok {
+		return false
+	}
+	return strings.HasPrefix(s, "$2a$") || strings.HasPrefix(s, "$2b$") || strings.HasPrefix(s, "$2y$")
+}
+
 func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	if rec == nil {
 		return nil, &ValidationError{Fields: map[string]string{"record": "Invalid record."}}
@@ -108,7 +117,7 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 		switch key {
 		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
-			if hookFieldType(col, key) == "password" {
+			if hookFieldType(col, key) == "password" && hookPasswordHash(value) {
 				continue
 			}
 			body[key] = value
@@ -124,11 +133,6 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	}
 	for _, key := range []string{"id", "created", "collectionId", "collectionName"} {
 		validated[key] = rec[key]
-	}
-	for _, field := range collectionFields(col) {
-		if field.Type == "password" {
-			validated[field.Name] = rec[field.Name]
-		}
 	}
 	if collectionIsAuth(col) && strVal(rec, "email") == strVal(validated, "email") {
 		validated["verified"], validated["tokenKey"], validated["emailVisibility"] = rec["verified"], rec["tokenKey"], rec["emailVisibility"]
@@ -148,7 +152,7 @@ func (a *App) runPostHooks(ctx context.Context, op RecordOperation, col, rec, pr
 		if hook.Phase != HookPost {
 			continue
 		}
-		event := &HookContext{Record: redactRecord(rec), Previous: redactRecord(previous), Actor: cloneActor(actor), Collection: redactCollection(col), Operation: op}
+		event := &HookContext{Record: redactRecord(col, rec), Previous: redactRecord(col, previous), Actor: cloneActor(actor, col), Collection: redactCollection(col), Operation: op}
 		callCtx, cancel := context.WithTimeout(ctxWithHookGuard(ctx), 5*time.Second)
 		err := callHook(callCtx, hook.Callback, event)
 		cancel()

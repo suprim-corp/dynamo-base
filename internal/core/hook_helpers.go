@@ -25,11 +25,11 @@ func callHook(ctx context.Context, fn RecordHook, event *HookContext) (err error
 	return fn(ctx, event)
 }
 
-func cloneActor(actor *Actor) *Actor {
+func cloneActor(actor *Actor, col map[string]any) *Actor {
 	if actor == nil {
 		return nil
 	}
-	return &Actor{Record: redactRecord(actor.Record), Collection: redactCollection(actor.Collection), IsSuperuser: actor.IsSuperuser}
+	return &Actor{Record: redactRecord(col, actor.Record), Collection: redactCollection(actor.Collection), IsSuperuser: actor.IsSuperuser}
 }
 
 func redactCollection(col map[string]any) map[string]any {

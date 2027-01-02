@@ -1,8 +1,12 @@
 package core
 
-func redactRecord(rec map[string]any) map[string]any {
+func redactRecord(col map[string]any, rec map[string]any) map[string]any {
 	out := deepCloneMap(rec)
-	delete(out, "password")
+	for _, field := range collectionFields(col) {
+		if field.Type == "password" {
+			delete(out, field.Name)
+		}
+	}
 	delete(out, "tokenKey")
 	return out
 }
