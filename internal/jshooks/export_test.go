@@ -98,7 +98,7 @@ func TestInvokeRejectsSparseArraysAndExoticObjects(t *testing.T) {
 	}
 }
 
-func TestInvokeRejectsSharedReferenceDAG(t *testing.T) {
+func TestInvokeAllowsSharedReferenceDAG(t *testing.T) {
 	dir := t.TempDir()
 	writeHook(t, dir, "shared.pb.js", `onRecordPre(function(event) {
 		var shared = {value: 1};
@@ -109,7 +109,7 @@ func TestInvokeRejectsSharedReferenceDAG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.InvokeEvent(context.Background(), RecordPre, map[string]any{}); err == nil || !strings.Contains(err.Error(), "shared") {
+	if _, err := e.InvokeEvent(context.Background(), RecordPre, map[string]any{}); err != nil {
 		t.Fatalf("shared reference error = %v", err)
 	}
 }

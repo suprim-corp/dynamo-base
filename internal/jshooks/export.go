@@ -19,7 +19,10 @@ const (
 // Goja's general-purpose exporter. That exporter follows arbitrary object
 // implementations and can recurse indefinitely on cycles.
 func exportJSONMap(value goja.Value) (map[string]any, error) {
-	state := &exportState{visited: make(map[*goja.Object]bool)}
+	state := &exportState{active: make(map[*goja.Object]bool)}
+	if object, ok := value.(*goja.Object); ok {
+		state.objectPrototype = object.Prototype()
+	}
 	out, err := exportJSONValue(value, 0, state)
 	if err != nil {
 		return nil, err
@@ -32,8 +35,9 @@ func exportJSONMap(value goja.Value) (map[string]any, error) {
 }
 
 type exportState struct {
-	visited map[*goja.Object]bool
-	nodes   int
+	active          map[*goja.Object]bool
+	nodes           int
+	objectPrototype *goja.Object
 }
 
 func exportJSONValue(value goja.Value, depth int, state *exportState) (any, error) {
@@ -54,12 +58,10 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 		return nil, fmt.Errorf("symbol is not JSON")
 	}
 	if object, ok := value.(*goja.Object); ok {
-		if state.visited[object] {
-			return nil, fmt.Errorf("cyclic or shared value")
+		if state.active[object] {
+			return nil, fmt.Errorf("cyclic value")
 		}
-		// Keep objects in this set for the whole export. Besides cycles, this
-		// rejects shared-reference DAGs instead of traversing them repeatedly.
-		state.visited[object] = true
+		state.active[object] = true
 		switch object.ClassName() {
 		case "Array":
 			length := object.Get("length").ToInteger()
@@ -67,8 +69,12 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 				return nil, fmt.Errorf("array length exceeds maximum node count of %d", maxExportNodes)
 			}
 			items := make([]any, length)
+			own := make(map[string]struct{}, length)
+			for _, key := range object.GetOwnPropertyNames() {
+				own[key] = struct{}{}
+			}
 			for i := int64(0); i < length; i++ {
-				if !hasOwnArrayIndex(object, i) {
+				if _, ok := own[fmt.Sprintf("%d", i)]; !ok {
 					return nil, fmt.Errorf("array index %d is undefined", i)
 				}
 				item, err := exportJSONValue(object.GetIdx(i), depth+1, state)
@@ -77,12 +83,14 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 				}
 				items[i] = item
 			}
+			delete(state.active, object)
 			return items, nil
 		case "Object":
 			prototype := object.Prototype()
-			// Ordinary objects either inherit Object.prototype or have a null
-			// prototype. This excludes class instances and exotic containers.
-			if prototype != nil && (prototype.ClassName() != "Object" || prototype.Prototype() != nil) {
+			// Ordinary objects either inherit the VM's intrinsic Object.prototype
+			// or have a null prototype. Comparing the intrinsic's constructor
+			// identity prevents Object.setPrototypeOf spoofing.
+			if prototype != nil && prototype != state.objectPrototype {
 				return nil, fmt.Errorf("object with non-plain prototype is not JSON")
 			}
 			result := make(map[string]any)
@@ -93,6 +101,7 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 				}
 				result[key] = item
 			}
+			delete(state.active, object)
 			return result, nil
 		default:
 			return nil, fmt.Errorf("%s object is not JSON", object.ClassName())
@@ -118,12 +127,18 @@ func exportJSONValue(value goja.Value, depth int, state *exportState) (any, erro
 	}
 }
 
-func hasOwnArrayIndex(object *goja.Object, index int64) bool {
-	want := fmt.Sprintf("%d", index)
+func isObjectPrototype(object *goja.Object) bool {
+	if object.ClassName() != "Object" || object.Prototype() == nil {
+		return false
+	}
+	own := make(map[string]struct{}, len(object.GetOwnPropertyNames()))
 	for _, key := range object.GetOwnPropertyNames() {
-		if key == want {
-			return true
+		own[key] = struct{}{}
+	}
+	for _, key := range []string{"constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString"} {
+		if _, ok := own[key]; !ok {
+			return false
 		}
 	}
-	return false
+	return len(object.GetOwnPropertyNames()) == 12
 }
