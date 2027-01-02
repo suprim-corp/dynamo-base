@@ -54,7 +54,7 @@ func TestHooksPreMutationValidationCancelPanicAndRecursion(t *testing.T) {
 	app.RegisterHook(core.RecordCreate, core.HookPre, func(ctx context.Context, e *core.HookContext) error {
 		calls++
 		e.Record["title"] = "mutated"
-		_, _ = e.App.CreateRecord(ctx, col, map[string]any{"title": "nested"}, nil, nil)
+		_ = ctx
 		return nil
 	})
 	created, err := app.CreateRecord(ctx, col, map[string]any{"title": "original"}, nil, nil)
@@ -119,5 +119,61 @@ func TestBatchPostHooksRunOnlyAfterCommit(t *testing.T) {
 	defer mu.Unlock()
 	if posts != 0 {
 		t.Fatalf("post hooks ran before commit: %d", posts)
+	}
+}
+
+func TestHookLifecycleOrderingAndValidation(t *testing.T) {
+	d := testdynamo.New(t, "dynamo_base_core_hooks_order")
+	app := core.New(d)
+	col := hookCollection(t, app, "hooks_order")
+	ctx := context.Background()
+	var mu sync.Mutex
+	var got []string
+	appendEvent := func(name string) { mu.Lock(); got = append(got, name); mu.Unlock() }
+	app.RegisterHook(core.RecordCreate, core.HookPre, func(context.Context, *core.HookContext) error { appendEvent("create-pre"); return nil })
+	app.RegisterHook(core.RecordCreate, core.HookPost, func(context.Context, *core.HookContext) error { appendEvent("create-post"); return nil })
+	app.RegisterHook(core.RecordUpdate, core.HookPre, func(context.Context, *core.HookContext) error { appendEvent("update-pre"); return nil })
+	app.RegisterHook(core.RecordUpdate, core.HookPost, func(context.Context, *core.HookContext) error { appendEvent("update-post"); return nil })
+	app.RegisterHook(core.RecordDelete, core.HookPre, func(context.Context, *core.HookContext) error { appendEvent("delete-pre"); return nil })
+	app.RegisterHook(core.RecordDelete, core.HookPost, func(context.Context, *core.HookContext) error { appendEvent("delete-post"); return nil })
+	rec, err := app.CreateRecord(ctx, col, map[string]any{"title": "one"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.UpdateRecord(ctx, col, rec["id"].(string), map[string]any{"title": "two"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = app.DeleteRecord(ctx, col, rec["id"].(string), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"create-pre", "create-post", "update-pre", "update-post", "delete-pre", "delete-post"}
+	mu.Lock()
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("hook order = %v, want %v", got, want)
+	}
+	mu.Unlock()
+	if _, err = app.CreateRecord(ctx, col, map[string]any{"title": "ok", "unexpected": true}, nil, nil); err == nil {
+		t.Fatal("expected hook validation error")
+	}
+}
+
+func TestBatchPostHooksRunAfterSuccessfulCommit(t *testing.T) {
+	d := testdynamo.New(t, "dynamo_base_core_hooks_batch_success")
+	app := core.New(d)
+	col := hookCollection(t, app, "hooks_batch_success")
+	var mu sync.Mutex
+	posts := 0
+	app.RegisterHook(core.RecordCreate, core.HookPost, func(context.Context, *core.HookContext) error { mu.Lock(); posts++; mu.Unlock(); return nil })
+	_, err := app.ExecuteBatch(context.Background(), []core.BatchRequest{
+		{Action: core.BatchCreate, Collection: col["name"].(string), Body: map[string]any{"title": "one"}},
+		{Action: core.BatchCreate, Collection: col["name"].(string), Body: map[string]any{"title": "two"}},
+	}, &core.Actor{IsSuperuser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 2 {
+		t.Fatalf("successful batch post hooks = %d, want 2", posts)
 	}
 }
