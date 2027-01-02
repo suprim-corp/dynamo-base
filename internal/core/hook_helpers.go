@@ -50,10 +50,13 @@ func redactCollection(col map[string]any) map[string]any {
 	return out
 }
 
-func mergeHookRecord(original, hooked map[string]any) map[string]any {
+func mergeHookRecord(col map[string]any, original, hooked map[string]any) map[string]any {
 	out := deepCloneMap(original)
 	for k, v := range hooked {
-		if k == "password" || k == "tokenKey" || k == "verified" || k == "emailVisibility" || k == "id" || k == "created" || k == "updated" || k == "collectionId" || k == "collectionName" {
+		if k == "id" || k == "created" || k == "updated" || k == "collectionId" || k == "collectionName" {
+			continue
+		}
+		if collectionIsAuth(col) && (k == "password" || k == "tokenKey" || k == "verified" || k == "emailVisibility") {
 			continue
 		}
 		out[k] = deepCloneValue(v)

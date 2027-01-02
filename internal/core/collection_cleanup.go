@@ -80,9 +80,6 @@ func (a *App) deleteStoredRecordChecked(ctx context.Context, col *map[string]any
 		case err == nil:
 			a.deleteAuthTokensForRecord(ctx, *col, id)
 			_ = a.st.DeleteOAuth2LinksForRecord(ctx, collectionID(*col), id)
-			if a.batch == nil {
-				a.runPostHooks(ctx, RecordDelete, *col, rec, rec, nil)
-			}
 			return rec, nil
 		case errors.Is(err, store.ErrRecordModified) && attempt < maxRecordWriteRetries:
 			continue

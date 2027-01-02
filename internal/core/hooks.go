@@ -37,7 +37,7 @@ func (a *App) RegisterHook(op RecordOperation, phase HookPhase, fn RecordHook) H
 	return a.Hooks().Register(op, phase, fn)
 }
 
-func (a *App) hookSnapshot(op RecordOperation) []registeredHook {
+func (a *App) hookSnapshot(op RecordOperation) []HookRegistration {
 	if a.hooksMu == nil {
 		return nil
 	}
@@ -57,17 +57,17 @@ func (a *App) runPreHooks(ctx context.Context, op RecordOperation, col, rec, pre
 		return rec, nil
 	}
 	for _, hook := range a.hookSnapshot(op) {
-		if hook.phase != HookPre {
+		if hook.Phase != HookPre {
 			continue
 		}
 		event := &HookContext{Record: redactRecord(rec), Previous: redactRecord(previous), Actor: cloneActor(actor), Collection: redactCollection(col), Operation: op}
 		callCtx, cancel := context.WithTimeout(ctxWithHookGuard(ctx), 5*time.Second)
-		err := callHook(callCtx, hook.fn, event)
+		err := callHook(callCtx, hook.Callback, event)
 		cancel()
 		if err != nil {
 			return nil, err
 		}
-		rec = mergeHookRecord(rec, event.Record)
+		rec = mergeHookRecord(col, rec, event.Record)
 		validated, err := validateHookRecord(col, rec)
 		if err != nil {
 			return nil, err
@@ -97,12 +97,16 @@ func validateHookRecord(col, rec map[string]any) (map[string]any, error) {
 	body := make(map[string]any, len(rec))
 	for key, value := range rec {
 		switch key {
-		case "id", "created", "updated", "collectionId", "collectionName", "tokenKey", "verified", "emailVisibility", "password":
+		case "id", "created", "updated", "collectionId", "collectionName":
 		default:
 			body[key] = value
 		}
 	}
-	validated, err := buildRecordWithFiles(col, rec, body, false, nil)
+	prepared, err := prepareRecordFiles(col, rec, body, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	validated, err := buildRecordWithFiles(col, rec, prepared.Body, false, prepared.Values)
 	if err != nil {
 		return nil, err
 	}
@@ -124,12 +128,12 @@ func (a *App) runPostHooks(ctx context.Context, op RecordOperation, col, rec, pr
 		return
 	}
 	for _, hook := range hooks {
-		if hook.phase != HookPost {
+		if hook.Phase != HookPost {
 			continue
 		}
 		event := &HookContext{Record: redactRecord(rec), Previous: redactRecord(previous), Actor: cloneActor(actor), Collection: redactCollection(col), Operation: op}
 		callCtx, cancel := context.WithTimeout(ctxWithHookGuard(ctx), 5*time.Second)
-		err := callHook(callCtx, hook.fn, event)
+		err := callHook(callCtx, hook.Callback, event)
 		cancel()
 		if err != nil {
 			log.Printf("record %s post hook failed: %v", op, err)

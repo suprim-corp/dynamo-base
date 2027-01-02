@@ -126,9 +126,7 @@ func (a *App) DeleteRecord(ctx context.Context, col map[string]any, id string, a
 			if cascadeErr := a.cascadeRelationDeletes(ctx, col, id, map[string]bool{}); cascadeErr != nil {
 				return cascadeErr
 			}
-			if a.batch == nil {
-				a.runPostHooks(ctx, RecordDelete, col, existing, existing, actor)
-			}
+			a.postDeleteHook(ctx, col, existing, actor)
 		}
 		return err
 	}

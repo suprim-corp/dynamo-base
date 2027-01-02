@@ -30,19 +30,24 @@ type HookContext struct {
 }
 type RecordHook func(context.Context, *HookContext) error
 type HookID uint64
-type registeredHook struct {
-	id    HookID
-	phase HookPhase
-	fn    RecordHook
+
+// HookRegistration is one callback in a registry snapshot.
+//
+// Snapshot returns detached slices, so callers may inspect the registration
+// order without changing the registry being invoked.
+type HookRegistration struct {
+	ID       HookID
+	Phase    HookPhase
+	Callback RecordHook
 }
 type HookRegistry struct {
 	mu     sync.RWMutex
 	nextID uint64
-	hooks  map[RecordOperation][]registeredHook
+	hooks  map[RecordOperation][]HookRegistration
 }
 
 func NewHookRegistry() *HookRegistry {
-	return &HookRegistry{hooks: make(map[RecordOperation][]registeredHook)}
+	return &HookRegistry{hooks: make(map[RecordOperation][]HookRegistration)}
 }
 func (r *HookRegistry) Register(op RecordOperation, phase HookPhase, fn RecordHook) HookID {
 	if r == nil || fn == nil || (op != RecordCreate && op != RecordUpdate && op != RecordDelete) || (phase != HookPre && phase != HookPost) {
@@ -52,7 +57,7 @@ func (r *HookRegistry) Register(op RecordOperation, phase HookPhase, fn RecordHo
 	defer r.mu.Unlock()
 	id := HookID(atomic.AddUint64(&r.nextID, 1))
 	cp := cloneHookMap(r.hooks)
-	cp[op] = append(cp[op], registeredHook{id, phase, fn})
+	cp[op] = append(cp[op], HookRegistration{ID: id, Phase: phase, Callback: fn})
 	r.hooks = cp
 	return id
 }
@@ -62,11 +67,11 @@ func (r *HookRegistry) Unregister(id HookID) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cp := make(map[RecordOperation][]registeredHook, len(r.hooks))
+	cp := make(map[RecordOperation][]HookRegistration, len(r.hooks))
 	for op, hs := range r.hooks {
-		kept := make([]registeredHook, 0, len(hs))
+		kept := make([]HookRegistration, 0, len(hs))
 		for _, h := range hs {
-			if h.id != id {
+			if h.ID != id {
 				kept = append(kept, h)
 			}
 		}
@@ -76,18 +81,18 @@ func (r *HookRegistry) Unregister(id HookID) {
 	}
 	r.hooks = cp
 }
-func (r *HookRegistry) Snapshot(op RecordOperation) []registeredHook {
+func (r *HookRegistry) Snapshot(op RecordOperation) []HookRegistration {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return append([]registeredHook(nil), r.hooks[op]...)
+	return append([]HookRegistration(nil), r.hooks[op]...)
 }
-func cloneHookMap(in map[RecordOperation][]registeredHook) map[RecordOperation][]registeredHook {
-	out := make(map[RecordOperation][]registeredHook, len(in))
+func cloneHookMap(in map[RecordOperation][]HookRegistration) map[RecordOperation][]HookRegistration {
+	out := make(map[RecordOperation][]HookRegistration, len(in))
 	for op, hs := range in {
-		out[op] = append([]registeredHook(nil), hs...)
+		out[op] = append([]HookRegistration(nil), hs...)
 	}
 	return out
 }

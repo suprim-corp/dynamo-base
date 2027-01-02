@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,21 +28,24 @@ func hookCollection(t *testing.T, app *core.App, name string) map[string]any {
 }
 
 func TestHookRegistryOrdering(t *testing.T) {
+	d := testdynamo.New(t, "dynamo_base_core_hooks_registry")
+	app := core.New(d)
+	col := hookCollection(t, app, "hooks_registry")
 	r := core.NewHookRegistry()
 	var got []int
 	for _, n := range []int{1, 2, 3} {
 		n := n
 		r.Register(core.RecordCreate, core.HookPre, func(context.Context, *core.HookContext) error { got = append(got, n); return nil })
 	}
-	if len(r.Snapshot(core.RecordCreate)) != 3 {
-		t.Fatalf("registration count = %d", len(r.Snapshot(core.RecordCreate)))
+	if snapshot := r.Snapshot(core.RecordCreate); len(snapshot) != 3 {
+		t.Fatalf("registration count = %d", len(snapshot))
 	}
-	app := core.New(nil)
 	app.SetHooks(r)
-	// Invoke through a real write below; registry order is asserted by callbacks.
-	_ = app
-	if len(got) != 0 {
-		t.Fatal("callbacks ran during registration")
+	if _, err := app.CreateRecord(context.Background(), col, map[string]any{"title": "ordered"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join([]string{strconv.Itoa(got[0]), strconv.Itoa(got[1]), strconv.Itoa(got[2])}, ",") != "1,2,3" {
+		t.Fatalf("callback order = %v, want [1 2 3]", got)
 	}
 }
 
@@ -51,15 +55,18 @@ func TestHooksPreMutationValidationCancelPanicAndRecursion(t *testing.T) {
 	col := hookCollection(t, app, "hooks_pre")
 	ctx := context.Background()
 	var calls int
+	var nestedErr error
 	app.RegisterHook(core.RecordCreate, core.HookPre, func(ctx context.Context, e *core.HookContext) error {
 		calls++
 		e.Record["title"] = "mutated"
-		_ = ctx
+		// The callback can retain the app, but a nested write using the hook
+		// context must not invoke this callback again.
+		_, nestedErr = app.CreateRecord(ctx, col, map[string]any{"title": "nested"}, nil, nil)
 		return nil
 	})
 	created, err := app.CreateRecord(ctx, col, map[string]any{"title": "original"}, nil, nil)
-	if err != nil || created["title"] != "mutated" || calls != 1 {
-		t.Fatalf("create=%v err=%v calls=%d", created, err, calls)
+	if err != nil || nestedErr != nil || created["title"] != "mutated" || calls != 1 {
+		t.Fatalf("create=%v err=%v nested=%v calls=%d", created, err, nestedErr, calls)
 	}
 
 	app.RegisterHook(core.RecordCreate, core.HookPre, func(context.Context, *core.HookContext) error { return errors.New("cancel") })

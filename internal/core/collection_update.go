@@ -194,19 +194,18 @@ func (a *App) DeleteCollection(ctx context.Context, idOrName string) error {
 		}}
 	}
 	cid := collectionID(col)
-	if a.blobs != nil {
-		records, err := a.st.ListRecordsConsistent(ctx, cid)
+	records, err := a.st.ListRecordsConsistent(ctx, cid)
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		deleted, err := a.deleteStoredRecord(ctx, &col, strVal(rec, "id"))
 		if err != nil {
 			return err
 		}
-		for _, rec := range records {
-			deleted, err := a.deleteStoredRecord(ctx, &col, strVal(rec, "id"))
-			if err != nil {
-				return err
-			}
-			if deleted != nil {
-				a.deleteRecordFiles(ctx, col, deleted)
-			}
+		if deleted != nil {
+			a.deleteRecordFiles(ctx, col, deleted)
+			a.postDeleteHook(ctx, col, deleted, nil)
 		}
 	}
 	if err := a.st.DeleteCollection(ctx, cid, collectionName(col)); err != nil {
