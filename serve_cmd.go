@@ -49,12 +49,12 @@ func runServe(args []string) error {
 	}
 	app := core.New(st)
 	app.SetBlobStore(blobs)
-	hooksDir, hooksTimeout, err := loadHooksConfig()
+	hooksConfig, err := loadHooksConfig()
 	if err != nil {
 		return err
 	}
-	if hooksDir != "" {
-		engine, err := jshooks.Load(jshooks.Config{Dir: hooksDir, Timeout: hooksTimeout})
+	if hooksConfig.Dir != "" {
+		engine, err := jshooks.Load(hooksConfig)
 		if err != nil {
 			return fmt.Errorf("initialize javascript hooks: %w", err)
 		}

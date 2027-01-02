@@ -121,12 +121,12 @@ func loadLogDefaults() (bool, int, error) {
 	return enabled, retention, nil
 }
 
-func loadHooksConfig() (string, time.Duration, error) {
+func loadHooksConfig() (jshooks.Config, error) {
 	cfg, err := jshooks.ConfigFromEnv()
 	if err != nil {
-		return "", 0, err
+		return jshooks.Config{}, err
 	}
-	return cfg.Dir, cfg.Timeout, nil
+	return cfg, nil
 }
 func loadTOTPKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))

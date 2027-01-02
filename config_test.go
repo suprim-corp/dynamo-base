@@ -105,19 +105,21 @@ func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 func TestLoadHooksConfig(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "  /tmp/hooks  ")
 	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "2500")
-	dir, timeout, err := loadHooksConfig()
-	if err != nil || dir != "/tmp/hooks" || timeout != 2500*time.Millisecond {
-		t.Fatalf("configured hooks = %q %v %v", dir, timeout, err)
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK", "2048")
+	cfg, err := loadHooksConfig()
+	if err != nil || cfg.Dir != "/tmp/hooks" || cfg.Timeout != 2500*time.Millisecond || cfg.MaxStack != 2048 {
+		t.Fatalf("configured hooks = %#v %v", cfg, err)
 	}
 	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "")
 	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "")
-	dir, timeout, err = loadHooksConfig()
-	if err != nil || dir != "" || timeout != time.Second {
-		t.Fatalf("default hooks = %q %v %v", dir, timeout, err)
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK", "")
+	cfg, err = loadHooksConfig()
+	if err != nil || cfg.Dir != "" || cfg.Timeout != time.Second || cfg.MaxStack <= 0 {
+		t.Fatalf("default hooks = %#v %v", cfg, err)
 	}
 	for _, raw := range []string{"0", "30001", "bad"} {
 		t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", raw)
-		if _, _, err := loadHooksConfig(); err == nil {
+		if _, err := loadHooksConfig(); err == nil {
 			t.Fatalf("timeout %q should fail", raw)
 		}
 	}
