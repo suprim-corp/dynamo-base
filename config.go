@@ -9,6 +9,7 @@ import (
 
 	"github.com/suprim-corp/dynamo-base/internal/api"
 	"github.com/suprim-corp/dynamo-base/internal/core"
+	"github.com/suprim-corp/dynamo-base/internal/jshooks"
 )
 
 func loadAPIConfig() (api.Config, error) {
@@ -120,6 +121,13 @@ func loadLogDefaults() (bool, int, error) {
 	return enabled, retention, nil
 }
 
+func loadHooksConfig() (jshooks.Config, error) {
+	cfg, err := jshooks.ConfigFromEnv()
+	if err != nil {
+		return jshooks.Config{}, err
+	}
+	return cfg, nil
+}
 func loadTOTPKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv("DYNAMO_BASE_TOTP_KEY"))
 	if raw == "" {

@@ -102,6 +102,29 @@ func TestLoadAuthPolicyParsesAndRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestLoadHooksConfig(t *testing.T) {
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "  /tmp/hooks  ")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "2500")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK", "2048")
+	cfg, err := loadHooksConfig()
+	if err != nil || cfg.Dir != "/tmp/hooks" || cfg.Timeout != 2500*time.Millisecond || cfg.MaxStack != 2048 {
+		t.Fatalf("configured hooks = %#v %v", cfg, err)
+	}
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_DIR", "")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", "")
+	t.Setenv("DYNAMO_BASE_JS_HOOKS_MAX_STACK", "")
+	cfg, err = loadHooksConfig()
+	if err != nil || cfg.Dir != "" || cfg.Timeout != time.Second || cfg.MaxStack <= 0 {
+		t.Fatalf("default hooks = %#v %v", cfg, err)
+	}
+	for _, raw := range []string{"0", "30001", "bad"} {
+		t.Setenv("DYNAMO_BASE_JS_HOOKS_TIMEOUT", raw)
+		if _, err := loadHooksConfig(); err == nil {
+			t.Fatalf("timeout %q should fail", raw)
+		}
+	}
+}
+
 func TestLoadTOTPKey(t *testing.T) {
 	t.Setenv("DYNAMO_BASE_AUTH_PEPPER", "")
 	pepper, err := loadAuthPepper()
